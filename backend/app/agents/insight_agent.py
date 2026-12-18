@@ -63,16 +63,59 @@ def generate_insights(self, analysis_id: str):
 
     update_analysis_status(analysis_id, "running", progress=10)
 
-   
     eda_data = analysis.get("eda", {})
-    
-    insights_text = None
-    
+
+    # --- First Look: short narrative about what this data is ---
+    first_look_text = None
     if settings.ANTHROPIC_API_KEY:
         try:
-            update_analysis_status(analysis_id, "running", progress=40)
-            
-           
+            column_summary = []
+            for col in eda_data.get("columns", []):
+                dtype = eda_data.get("dtypes", {}).get(col, "unknown")
+                samples = eda_data.get("sample_values", {}).get(col, [])
+                unique = eda_data.get("unique_counts", {}).get(col, "?")
+                missing_pct = eda_data.get("missing_percentage", {}).get(col, 0)
+                column_summary.append(f"- {col} ({dtype}): {unique} unique, {missing_pct:.1f}% missing, samples: {samples}")
+
+            first_look_prompt = f"""You are a data analyst opening a dataset for the first time. Based on the column info below, write a brief introduction (3-4 short paragraphs) covering:
+1. What this data appears to be about
+2. What the key columns likely represent
+3. Any data quality issues you notice (missing values, suspicious patterns)
+4. 2-3 specific questions worth investigating
+
+Dataset: {eda_data.get('row_count', '?')} rows, {eda_data.get('column_count', '?')} columns
+
+Columns:
+{chr(10).join(column_summary)}
+
+Write conversationally, like you're briefing a colleague. Be specific — reference actual column names and values."""
+
+            client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+            first_look_response = client.messages.create(
+                model=settings.ANTHROPIC_MODEL,
+                max_tokens=1000,
+                temperature=0.3,
+                messages=[{"role": "user", "content": first_look_prompt}],
+            )
+            first_look_text = first_look_response.content[0].text
+        except Exception as e:
+            print(f"First look generation failed: {str(e)}")
+
+    if first_look_text:
+        from app.core.job_manager_file import _load_job, _save_job
+        job_data = _load_job(f"analysis_{analysis_id}") or {}
+        job_data["first_look"] = first_look_text
+        _save_job(f"analysis_{analysis_id}", job_data)
+
+    update_analysis_status(analysis_id, "running", progress=30)
+
+    # --- Full Insights: detailed analysis report ---
+    insights_text = None
+
+    if settings.ANTHROPIC_API_KEY:
+        try:
+            update_analysis_status(analysis_id, "running", progress=50)
+
             prompt = f"""You are a senior data analyst expert. Analyze the following EDA results and provide a comprehensive, detailed report.
 
 Dataset Overview:

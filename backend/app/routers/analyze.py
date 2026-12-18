@@ -49,4 +49,5 @@ def get_analysis_results(analysis_id: str, token_data: TokenData = Depends(get_c
         "eda": analysis.get("eda"),
         "charts": analysis.get("charts", []),
         "insights": analysis.get("insights"),
+        "first_look": analysis.get("first_look"),
     }

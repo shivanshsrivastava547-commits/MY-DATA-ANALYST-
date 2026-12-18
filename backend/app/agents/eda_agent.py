@@ -1,6 +1,9 @@
 from celery import shared_task
 import pandas as pd
 import numpy as np
+import json
+from anthropic import Anthropic
+from app.core.config import settings
 
 
 @shared_task(bind=True)
@@ -41,30 +44,144 @@ def run_eda(self, analysis_id: str):
         df.loc[missing_like, col] = np.nan
 
     original_rows = len(df)
-    original_duplicates = df.duplicated().sum()
-    original_missing = df.isnull().sum().sum()
+    original_duplicates = int(df.duplicated().sum())
+    original_missing = int(df.isnull().sum().sum())
 
-    
-    df = df.drop_duplicates()
-    duplicates_removed = original_rows - len(df)
+    # Reference stats from raw data — used for fill values before any cleaning changes the data
+    ref_stats = {}
+    for col in df.columns:
+        cs = {}
+        if pd.api.types.is_numeric_dtype(df[col]) and df[col].notna().any():
+            cs["median"] = float(df[col].median())
+            cs["mean"] = float(df[col].mean())
+        if df[col].mode().size > 0:
+            cs["mode"] = df[col].mode().iloc[0]
+        ref_stats[col] = cs
 
-  
-    rows_with_any_missing = df.isnull().any(axis=1).sum()
-    df = df.dropna(how="any")
-    missing_rows_removed = rows_with_any_missing
+    # Build compact column summary for Claude
+    col_lines = []
+    for col in df.columns:
+        miss_pct = df[col].isnull().mean() * 100
+        samples = [str(v) for v in df[col].dropna().head(3).tolist()]
+        line = f"- {col} ({df[col].dtype}): {miss_pct:.1f}% missing, {df[col].nunique()} unique, samples: {samples}"
+        if "median" in ref_stats[col]:
+            line += f", median={ref_stats[col]['median']:.2f}"
+        col_lines.append(line)
+
+    # Ask Claude for per-column cleaning decisions
+    cleaning_steps = []
+    if settings.ANTHROPIC_API_KEY:
+        try:
+            cleaning_prompt = f"""You are a data scientist cleaning a dataset. Return a JSON array of cleaning steps in execution order.
+
+Dataset: {len(df)} rows, {len(df.columns)} columns, {original_duplicates} duplicate rows
+
+Columns:
+{chr(10).join(col_lines)}
+
+Available actions (use ONLY these exact action names):
+- {{"action": "fill_median", "column": "name", "reason": "..."}} — numeric columns only
+- {{"action": "fill_mean", "column": "name", "reason": "..."}} — numeric columns only
+- {{"action": "fill_mode", "column": "name", "reason": "..."}} — any column type
+- {{"action": "fill_value", "column": "name", "value": 0, "reason": "..."}} — fill with a specific value
+- {{"action": "drop_column", "column": "name", "reason": "..."}} — remove entire column
+- {{"action": "drop_rows_missing", "column": "name", "reason": "..."}} — remove rows where this column is null
+- {{"action": "drop_duplicates", "reason": "..."}} — remove duplicate rows
+
+Rules:
+- Only act on columns that have missing values or clear issues
+- >70% missing → consider dropping the column
+- Low missing on categorical → fill_mode
+- Low missing on numeric → fill_median if skewed, fill_mean if symmetric
+- Include drop_duplicates only if duplicates exist and data shouldn't have them
+- Every step must have a "reason"
+- If a column has 0% missing, do NOT include it
+
+Return ONLY the JSON array. No markdown fences, no explanation."""
+
+            client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+            resp = client.messages.create(
+                model=settings.ANTHROPIC_MODEL,
+                max_tokens=1000,
+                temperature=0.1,
+                messages=[{"role": "user", "content": cleaning_prompt}],
+            )
+            raw = resp.content[0].text.strip()
+            if raw.startswith("```"):
+                raw = raw.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                cleaning_steps = parsed
+        except Exception as e:
+            print(f"Intelligent cleaning failed: {e}")
+
+    # Execute cleaning steps one by one — each modifies the DataFrame for the next
+    executed_steps = []
+    duplicates_removed = 0
+    rows_removed_missing = 0
+
+    if cleaning_steps:
+        for step in cleaning_steps:
+            a = step.get("action")
+            col = step.get("column")
+            try:
+                if a in ("fill_median", "fill_mean") and col in df.columns and pd.api.types.is_numeric_dtype(df[col]):
+                    key = "median" if a == "fill_median" else "mean"
+                    val = ref_stats.get(col, {}).get(key, 0)
+                    n = int(df[col].isnull().sum())
+                    df[col] = df[col].fillna(val)
+                    step["affected"] = f"{n} values filled with {val:.2f}"
+                elif a == "fill_mode" and col in df.columns:
+                    val = ref_stats.get(col, {}).get("mode")
+                    if val is not None:
+                        n = int(df[col].isnull().sum())
+                        df[col] = df[col].fillna(val)
+                        step["affected"] = f"{n} values filled with '{val}'"
+                elif a == "fill_value" and col in df.columns:
+                    val = step.get("value", 0)
+                    n = int(df[col].isnull().sum())
+                    df[col] = df[col].fillna(val)
+                    step["affected"] = f"{n} values filled with {val}"
+                elif a == "drop_column" and col in df.columns:
+                    df = df.drop(columns=[col])
+                    step["affected"] = "column removed"
+                elif a == "drop_rows_missing" and col in df.columns:
+                    n = int(df[col].isnull().sum())
+                    df = df.dropna(subset=[col])
+                    rows_removed_missing += n
+                    step["affected"] = f"{n} rows removed"
+                elif a == "drop_duplicates":
+                    n = int(df.duplicated().sum())
+                    df = df.drop_duplicates()
+                    duplicates_removed = n
+                    step["affected"] = f"{n} rows removed"
+                executed_steps.append(step)
+            except Exception:
+                pass
+    else:
+        # Fallback: original behavior when no API key or Claude call fails
+        df = df.drop_duplicates()
+        duplicates_removed = original_rows - len(df)
+        rows_removed_missing = int(df.isnull().any(axis=1).sum())
+        df = df.dropna(how="any")
+        executed_steps = [
+            {"action": "drop_duplicates", "reason": "fallback — no AI available", "affected": f"{duplicates_removed} rows removed"},
+            {"action": "drop_all_missing_rows", "reason": "fallback — no AI available", "affected": f"{rows_removed_missing} rows removed"},
+        ]
 
     preprocessing_info = {
         "original_rows": original_rows,
-        "original_total_missing_cells": int(original_missing),
-        "duplicates_found": int(original_duplicates), 
-        "duplicates_removed": int(duplicates_removed),
-        "rows_with_missing_removed": int(missing_rows_removed),
+        "original_total_missing_cells": original_missing,
+        "duplicates_found": original_duplicates,
+        "duplicates_removed": duplicates_removed,
+        "rows_with_missing_removed": rows_removed_missing,
         "cleaned_rows": len(df),
-        "data_quality_score": round(100 * (len(df) / original_rows), 2) if original_rows > 0 else 0
+        "data_quality_score": round(100 * (len(df) / original_rows), 2) if original_rows > 0 else 0,
+        "cleaning_steps": executed_steps,
     }
 
     if df.empty:
-        raise ValueError("No data remaining after preprocessing (all rows had missing values or were duplicates)")
+        raise ValueError("No data remaining after cleaning")
 
 
     eda = {}
@@ -74,6 +191,8 @@ def run_eda(self, analysis_id: str):
     eda["column_count"] = len(df.columns)
     eda["columns"] = list(df.columns)
     eda["dtypes"] = {col: str(dtype) for col, dtype in df.dtypes.items()}
+    eda["unique_counts"] = {col: int(df[col].nunique()) for col in df.columns}
+    eda["sample_values"] = {col: [str(v) for v in df[col].dropna().head(3).tolist()] for col in df.columns}
     eda["preprocessing"] = preprocessing_info
 
     update_analysis_status(analysis_id, "running", progress=30)

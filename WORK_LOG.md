@@ -343,3 +343,139 @@
 
 ---
 
+## 14. Add Sample Values & Unique Counts to EDA Output (First Look — Step 1)
+
+**Date:** 2026-12-18  
+**File Changed:** `backend/app/agents/eda_agent.py`
+
+### What
+- Added `eda["unique_counts"]` — number of unique values per column.
+- Added `eda["sample_values"]` — 3 sample non-null values per column, converted to strings for JSON safety.
+
+### Why
+- The EDA agent computes stats (mean, median, std, etc.) but never shows the AI **what the data actually looks like**. It knows a column has mean 42.5 but not that the values are `["New York", "London", "Tokyo"]` — the stats alone can't tell the AI what the column represents.
+- When a real data analyst opens a dataset, the **first thing they do** is look at a few sample values to understand what each column contains. Our AI insight agent didn't have this ability.
+- Unique counts tell whether a column is an ID (unique per row), a category (few unique values), or a flag (2 values) — this shapes what analysis makes sense for it.
+- This is **Step 1 of the "First Look" feature** — giving the AI the context it needs to generate a meaningful narrative introduction to the data, instead of just dumping statistics.
+- Sample values are converted to strings (`str(v)`) to prevent JSON serialization issues with numpy types, datetimes, etc.
+
+### How
+1. Added `eda["unique_counts"] = {col: int(df[col].nunique()) for col in df.columns}` — one dict comprehension, uses pandas' built-in `nunique()`.
+2. Added `eda["sample_values"] = {col: [str(v) for v in df[col].dropna().head(3).tolist()] for col in df.columns}` — takes first 3 non-null values per column.
+3. Both lines are placed after `eda["dtypes"]` and before `eda["preprocessing"]` — with the other column-level metadata.
+4. `dropna()` ensures we get real values, not `NaN` entries. `head(3)` limits to 3 — enough for context, not enough to bloat.
+5. `str(v)` wrapping prevents JSON serialization crashes from numpy int64, numpy float64, Timestamp objects, etc.
+6. Zero impact on existing functionality — these are new keys added to the EDA dict. Nothing else reads them yet (the insight agent will use them in the next step).
+
+---
+
+## 15. Add "First Look" Narrative to Insight Agent (First Look — Step 2)
+
+**Date:** 2026-12-18  
+**File Changed:** `backend/app/agents/insight_agent.py`
+
+### What
+- Added a "first look" AI prompt that runs **before** the existing full analysis prompt.
+- The first look prompt receives only column metadata (names, types, sample values, unique counts, missing %) — not the full EDA dump.
+- Claude generates a brief 3-4 paragraph narrative: what the data appears to be, what columns represent, issues spotted, and suggested investigation questions.
+- The result is saved as `first_look` on the analysis JSON object — a new field alongside `insights`, `eda`, `charts`.
+
+### Why
+- The existing insight agent sends Claude the **entire EDA JSON** and asks for a 7-section report. The result is comprehensive but generic — it reads the same for any dataset.
+- A real data analyst's first step isn't generating a full report — it's **looking at the data** and forming initial impressions. "This looks like sales data, the region column has 4 categories, there's a lot of missing discount data..."
+- The first look prompt is intentionally focused: it only gets column-level info (not full stats) so Claude reasons about **what the data is** rather than computing over numbers.
+- `max_tokens=1000` keeps the response short — this is a brief intro, not a report.
+- Separate from the existing prompt so the full insights continue working unchanged — zero risk of degrading existing behavior.
+
+### How
+1. Built a column summary loop that extracts: column name, dtype, unique count, missing %, and sample values from the EDA data.
+2. Created a focused prompt asking Claude to write like a data analyst briefing a colleague — conversational, specific, referencing actual column names and values.
+3. Used the same `Anthropic` client setup and `settings.ANTHROPIC_MODEL` — no new config needed.
+4. Capped at `max_tokens=1000` (vs full insights which use `settings.ANTHROPIC_MAX_TOKENS`) — keeps cost and response size small.
+5. Saved directly to the analysis JSON using `_load_job`/`_save_job` — the `save_insights` function only handles the `insights` key, so we save `first_look` separately.
+6. Wrapped in try/except — if first look fails, the full analysis continues unaffected. Progress bar adjusted from 10→30→50 to account for the extra step.
+
+---
+
+## 16. Display "First Look" Narrative on Frontend (First Look — Step 3)
+
+**Date:** 2026-12-18  
+**Files Changed:**
+- `backend/app/routers/analyze.py` (add `first_look` to API response)
+- `data-weaver-ai/src/pages/AnalysisWorkspace.tsx` (state + UI card)
+
+### What
+- Added `"first_look": analysis.get("first_look")` to the `get_analysis_results` API response — exposes the narrative to the frontend.
+- Added `firstLook` state variable in `AnalysisWorkspace.tsx`.
+- Updated `fetchResults` to read `first_look` from the API response and store it in state.
+- Added a "First Look" card at the **top** of the Overview tab — appears above the stat cards, so it's the first thing users see.
+
+### Why
+- The backend was generating and saving `first_look` (Step 2), but the API wasn't returning it and the frontend wasn't reading it — the data existed but was invisible.
+- Placing it at the top of the Overview tab makes the user experience feel like a data analyst is guiding them: "Here's what I see in your data" before diving into numbers.
+- The card uses a subtle blue border/background to distinguish it from the stat cards — it's a narrative, not a metric.
+- `whitespace-pre-line` preserves paragraph breaks from the AI's response without needing any markdown parser.
+
+### How
+1. Added one line to `analyze.py` return dict: `"first_look": analysis.get("first_look")` — returns `null` if not generated yet, so older analyses still work.
+2. Added `const [firstLook, setFirstLook] = useState<string | null>(null)` — simple string state, null when unavailable.
+3. Added `if (result?.first_look) setFirstLook(result.first_look)` inside `fetchResults` — reads the field when analysis data is loaded.
+4. Added a `Card` component before the stat grid in the Overview tab — only renders when `firstLook` is not null (conditional rendering).
+5. Used the existing `Brain` icon (already imported from lucide-react) for the card header.
+6. No new files, no new components, no new dependencies — uses existing UI primitives (`Card`, `CardContent`, `Brain` icon).
+
+---
+
+## 17. Intelligent Data Cleaning — Claude Decides Per-Column Strategy
+
+**Date:** 2026-12-19  
+**File Changed:** `backend/app/agents/eda_agent.py`
+
+### What
+- Replaced hardcoded `df.drop_duplicates()` + `df.dropna(how="any")` with Claude-driven per-column cleaning decisions.
+- Claude receives a compact column summary (name, type, missing %, unique count, sample values, median) and returns a JSON array of cleaning steps.
+- Each step is executed sequentially — each modifies the DataFrame, and the next step works on the updated data.
+- Every cleaning decision is logged with what was done, why, and how many values/rows were affected.
+- Falls back to original behavior if no API key or if the Claude call fails.
+
+### Why
+- The old cleaning was a "nuclear option" — `dropna(how="any")` removes every row with ANY missing value in ANY column. A dataset with 20 columns where one column has 30% missing would lose ~30% of ALL data, even if the other 19 columns were perfectly clean.
+- Real data scientists don't apply the same cleaning to every dataset. They look at each column and decide: fill with median? mode? a specific value? drop the column? drop the rows? It depends on what the column represents and how much data is missing.
+- Example: a `discount` column with 40% missing might mean "no discount was applied" → fill with 0. But an `age` column with 5% missing → fill with median. A `free_text_notes` column with 85% missing → drop the whole column. These are judgment calls that only make sense with context.
+- Reference stats (median, mean, mode) are computed from the RAW data before any cleaning — so if Claude says "fill age with median", the median comes from the original distribution, not one warped by other fills.
+
+### How
+1. Compute reference stats (median, mean, mode per column) from raw data before any modification — stored in `ref_stats` dict.
+2. Build a one-line-per-column summary with dtype, missing %, unique count, sample values, and median — compact enough for Claude's context.
+3. Send to Claude with `temperature=0.1` (consistent decisions) and `max_tokens=1000` (enough for cleaning plan, not wasteful).
+4. Prompt explicitly lists available actions with exact JSON format and rules — Claude can only use the actions we support.
+5. Execute steps one by one with safety checks: column must exist, type must match (numeric for median/mean), unknown actions are skipped.
+6. All existing `preprocessing_info` keys preserved (original_rows, duplicates_removed, etc.) + new `cleaning_steps` array with per-step reasoning and impact. Frontend displays won't break.
+
+---
+
+## 18. Display Cleaning Decisions in Frontend
+
+**Date:** 2026-12-19  
+**File Changed:** `data-weaver-ai/src/pages/AnalysisWorkspace.tsx`
+
+### What
+- Added `cleaning_steps` to the TypeScript `preprocessing` interface — array of `{action, column?, reason, affected?}`.
+- Added a "Cleaning Decisions" section inside the existing "Data Preprocessing Summary" card, below the quality metrics.
+- Each step shows: action as a badge, column name in monospace, reason in muted text, and affected count below.
+
+### Why
+- The backend now generates per-column cleaning decisions with reasoning, but the user couldn't see them — the data existed in the API response but was invisible.
+- Transparency is critical — if the AI fills missing values or drops columns, the user needs to know what was done and why. Otherwise they can't trust the results.
+- Placed inside the existing preprocessing card (not a new card) because it's part of the same story: "here's what your data looked like, here's what we did to clean it, and here's why."
+
+### How
+1. Added `cleaning_steps` as optional array in the TypeScript `preprocessing` interface — older analyses without it still work.
+2. Conditional render: only shows if `cleaning_steps` exists and has items — no empty section for old analyses or fallback cleaning.
+3. Used existing `Badge` component for action labels (already imported), `Brain` icon (already imported).
+4. Each step is a flex row: badge → column name + reason → affected count. Responsive, compact.
+5. `step.action.replace(/_/g, ' ')` converts `fill_median` to `fill median` for readability.
+6. ~20 lines of JSX. No new components, no new imports, no new state.
+
+---
+

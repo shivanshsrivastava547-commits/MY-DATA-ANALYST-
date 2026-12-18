@@ -42,6 +42,12 @@ interface EDAResult {
     rows_with_missing_removed: number;
     cleaned_rows: number;
     data_quality_score: number;
+    cleaning_steps?: Array<{
+      action: string;
+      column?: string;
+      reason: string;
+      affected?: string;
+    }>;
   };
   missing_values: Record<string, number>;
   missing_percentage: Record<string, number>;
@@ -137,6 +143,7 @@ export default function AnalysisWorkspace() {
   const [insights, setInsights] = useState<InsightPayload | null>(null);
   const [activeAgents, setActiveAgents] = useState<string[]>([]);
   const [dataPreview, setDataPreview] = useState<DataPreview | null>(null);
+  const [firstLook, setFirstLook] = useState<string | null>(null);
   const { toast } = useToast();
 
   const keyFindings = useMemo(() => {
@@ -255,6 +262,9 @@ export default function AnalysisWorkspace() {
       if (parsed) {
         setEdaResults(parsed);
       }
+    }
+    if (result?.first_look) {
+      setFirstLook(result.first_look);
     }
   };
 
@@ -458,6 +468,19 @@ export default function AnalysisWorkspace() {
           </TabsList>
 
           <TabsContent value="overview" className="space-y-6">
+            {firstLook && (
+              <Card className="border-blue-500/30 bg-blue-500/5">
+                <CardContent className="p-6">
+                  <div className="flex items-center gap-2 mb-3">
+                    <Brain className="h-5 w-5 text-blue-400" />
+                    <h3 className="font-semibold text-lg">First Look</h3>
+                  </div>
+                  <div className="text-sm text-muted-foreground whitespace-pre-line leading-relaxed">
+                    {firstLook}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
             {edaResults && (
               <>
                 {/* Summary Stats */}
@@ -652,6 +675,35 @@ export default function AnalysisWorkspace() {
                           </div>
                         </div>
                       </div>
+
+                      {/* AI Cleaning Decisions */}
+                      {edaResults.preprocessing.cleaning_steps && edaResults.preprocessing.cleaning_steps.length > 0 && (
+                        <div className="mt-6 pt-6 border-t">
+                          <div className="flex items-center gap-2 mb-3">
+                            <Brain className="h-4 w-4 text-blue-400" />
+                            <h3 className="text-sm font-bold uppercase tracking-wider">Cleaning Decisions</h3>
+                          </div>
+                          <div className="space-y-2">
+                            {edaResults.preprocessing.cleaning_steps.map((step, i) => (
+                              <div key={i} className="flex items-start gap-3 p-3 bg-muted/30 rounded-lg text-sm">
+                                <Badge variant="outline" className="shrink-0 mt-0.5">
+                                  {step.action.replace(/_/g, ' ')}
+                                </Badge>
+                                <div className="flex-1 min-w-0">
+                                  {step.column && (
+                                    <span className="font-mono font-medium text-foreground">{step.column}</span>
+                                  )}
+                                  {step.column && <span className="text-muted-foreground"> — </span>}
+                                  <span className="text-muted-foreground">{step.reason}</span>
+                                  {step.affected && (
+                                    <span className="block text-xs text-muted-foreground/70 mt-1">{step.affected}</span>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </CardContent>
                   </Card>
                 )}
