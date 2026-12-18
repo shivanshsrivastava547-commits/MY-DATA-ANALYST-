@@ -8,7 +8,9 @@ import {
   Loader2,
   Table2,
   TrendingUp,
-  AlertTriangle
+  AlertTriangle,
+  CheckCircle2,
+  XCircle
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -21,7 +23,7 @@ import { useToast } from '@/hooks/use-toast';
 import { getAnalysisStatus } from '@/api/status';
 import { generateCharts, getCharts } from '@/api/charts';
 import { generateInsights, getInsights } from "@/api/insights";
-import { getAnalysisResults } from '@/api/analyze';
+import { getAnalysisResults, approveCleaning, CleaningStep } from '@/api/analyze';
 import { getDataPreview } from '@/api/preview';
 import { exportPythonCode } from '@/api/export';
 
@@ -108,7 +110,7 @@ interface InsightPayload {
 
 interface JobStatus {
   job_id?: string;
-  status: 'pending' | 'processing' | 'completed' | 'failed';
+  status: 'pending' | 'processing' | 'completed' | 'failed' | 'cleaning_review';
   progress: number;
   message?: string;
 }
@@ -155,6 +157,9 @@ export default function AnalysisWorkspace() {
   const [activeAgents, setActiveAgents] = useState<string[]>([]);
   const [dataPreview, setDataPreview] = useState<DataPreview | null>(null);
   const [firstLook, setFirstLook] = useState<string | null>(null);
+  const [cleaningProposal, setCleaningProposal] = useState<CleaningStep[] | null>(null);
+  const [checkedSteps, setCheckedSteps] = useState<Set<number>>(new Set());
+  const [submittingCleaning, setSubmittingCleaning] = useState(false);
   const { toast } = useToast();
 
   const keyFindings = useMemo(() => {
@@ -217,6 +222,15 @@ export default function AnalysisWorkspace() {
             await fetchPreview();
             setActiveAgents([]);
             setLoading(false);
+          } else if (status.status === 'cleaning_review') {
+            if (pollTimer) clearInterval(pollTimer);
+            const result = await getAnalysisResults(id);
+            if (result?.cleaning_proposal?.length) {
+              setCleaningProposal(result.cleaning_proposal);
+              setCheckedSteps(new Set(result.cleaning_proposal.map((_, i) => i)));
+            }
+            setActiveAgents([]);
+            setLoading(false);
           } else {
             setActiveAgents(['EDA Agent']);
           }
@@ -245,6 +259,14 @@ export default function AnalysisWorkspace() {
           await ensureCharts();
           await ensureInsights();
           await fetchPreview();
+          setActiveAgents([]);
+          setLoading(false);
+        } else if (status.status === 'cleaning_review') {
+          const result = await getAnalysisResults(id);
+          if (result?.cleaning_proposal?.length) {
+            setCleaningProposal(result.cleaning_proposal);
+            setCheckedSteps(new Set(result.cleaning_proposal.map((_, i) => i)));
+          }
           setActiveAgents([]);
           setLoading(false);
         } else {
@@ -332,6 +354,43 @@ export default function AnalysisWorkspace() {
     } catch (error) {
       // optional: silent if preview not available
     }
+  };
+
+  const handleApproveCleaning = async () => {
+    if (!id || !cleaningProposal) return;
+    setSubmittingCleaning(true);
+    setAnalysis((prev) => prev ? { ...prev, status: 'processing' } : prev);
+    setProcessingStatus({ status: 'processing', progress: 20, message: 'Applying your approved cleaning steps...' });
+    setActiveAgents(['EDA Agent']);
+
+    try {
+      const approved = cleaningProposal.filter((_, i) => checkedSteps.has(i));
+      await approveCleaning(id, approved);
+      setCleaningProposal(null);
+      await fetchResults();
+      await ensureCharts();
+      await ensureInsights();
+      await fetchPreview();
+      setActiveAgents([]);
+      setAnalysis((prev) => prev ? { ...prev, status: 'completed' } : prev);
+    } catch (error) {
+      toast({
+        title: 'Cleaning failed',
+        description: error instanceof Error ? error.message : 'Failed to apply cleaning steps',
+        variant: 'destructive',
+      });
+    } finally {
+      setSubmittingCleaning(false);
+    }
+  };
+
+  const toggleStep = (index: number) => {
+    setCheckedSteps((prev) => {
+      const next = new Set(prev);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
   };
 
   const parsePlotFigure = (figure?: string) => {
@@ -464,6 +523,83 @@ export default function AnalysisWorkspace() {
                     {agent}
                   </Badge>
                 ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Cleaning Review */}
+        {cleaningProposal && analysis.status !== 'completed' && (
+          <Card className="mb-8 border-blue-500/30 bg-blue-500/5">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Brain className="h-5 w-5 text-blue-400" />
+                Review Cleaning Proposal
+              </CardTitle>
+              <CardDescription>
+                Claude analyzed your data and suggests these cleaning steps. Review each one — uncheck any you want to skip.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {cleaningProposal.map((step, i) => (
+                <div
+                  key={i}
+                  onClick={() => toggleStep(i)}
+                  className={`flex items-start gap-3 p-4 rounded-lg border cursor-pointer transition-colors ${
+                    checkedSteps.has(i)
+                      ? 'bg-green-50 dark:bg-green-950/20 border-green-300 dark:border-green-700'
+                      : 'bg-muted/30 border-border opacity-60'
+                  }`}
+                >
+                  <div className="mt-0.5 shrink-0">
+                    {checkedSteps.has(i) ? (
+                      <CheckCircle2 className="h-5 w-5 text-green-600" />
+                    ) : (
+                      <XCircle className="h-5 w-5 text-muted-foreground" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 mb-1">
+                      <Badge variant="outline">{step.action.replace(/_/g, ' ')}</Badge>
+                      {step.column && (
+                        <span className="font-mono text-sm font-medium">{step.column}</span>
+                      )}
+                    </div>
+                    <p className="text-sm text-muted-foreground">{step.reason}</p>
+                    {step.missing_count !== undefined && (
+                      <p className="text-xs text-muted-foreground/70 mt-1">
+                        {step.missing_count} missing values ({step.missing_pct}% of {step.total_rows} rows)
+                      </p>
+                    )}
+                    {step.duplicate_count !== undefined && (
+                      <p className="text-xs text-muted-foreground/70 mt-1">
+                        {step.duplicate_count} duplicate rows found
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ))}
+
+              <div className="flex items-center justify-between pt-4 border-t">
+                <p className="text-sm text-muted-foreground">
+                  {checkedSteps.size} of {cleaningProposal.length} steps selected
+                </p>
+                <Button
+                  onClick={handleApproveCleaning}
+                  disabled={submittingCleaning}
+                >
+                  {submittingCleaning ? (
+                    <>
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      Applying...
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="mr-2 h-4 w-4" />
+                      Apply {checkedSteps.size} Step{checkedSteps.size !== 1 ? 's' : ''}
+                    </>
+                  )}
+                </Button>
               </div>
             </CardContent>
           </Card>

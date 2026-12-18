@@ -1,5 +1,16 @@
 import { backend } from "./backend";
 
+export interface CleaningStep {
+  action: string;
+  column?: string;
+  reason: string;
+  value?: unknown;
+  missing_count?: number;
+  missing_pct?: number;
+  total_rows?: number;
+  duplicate_count?: number;
+}
+
 export async function startAnalysis(
   jobId: string,
   userId?: string,
@@ -13,7 +24,19 @@ export async function startAnalysis(
 
   return res.data as {
     analysis_id: string;
+    status?: string;
+    cleaning_proposal?: CleaningStep[];
   };
+}
+
+export async function approveCleaning(
+  analysisId: string,
+  steps: CleaningStep[]
+) {
+  const res = await backend.post(`/analyze/${analysisId}/approve-cleaning`, {
+    steps,
+  });
+  return res.data;
 }
 
 export async function getAnalysisResults(analysisId: string) {
@@ -23,5 +46,7 @@ export async function getAnalysisResults(analysisId: string) {
     eda?: unknown;
     charts?: unknown;
     insights?: unknown;
+    first_look?: string;
+    cleaning_proposal?: CleaningStep[];
   };
 }

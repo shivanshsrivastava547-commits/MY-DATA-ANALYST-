@@ -554,3 +554,67 @@
 
 ---
 
+## 21. Interactive Cleaning Approval — Backend (Propose → Approve → Execute)
+
+**Date:** 2026-12-19  
+**Files Changed:**  
+- `backend/app/agents/eda_agent.py` (Phase 1 proposal logic + skip Claude when re-entering)
+- `backend/app/routers/analyze.py` (new approve-cleaning endpoint + cleaning_review response)
+
+### What
+- Split `run_eda` into two phases: **propose** (Claude suggests cleaning steps, function returns early) and **execute** (user-approved steps are applied).
+- When Claude proposes cleaning steps and the user hasn't approved yet, the function enriches each step with real column stats (missing_count, missing_pct, total_rows, duplicate_count) and saves it as `cleaning_proposal`.
+- Added `POST /analyze/{id}/approve-cleaning` endpoint that accepts user-approved steps and calls `run_eda` with those steps to continue the analysis.
+- Modified `POST /analyze` to detect when `run_eda` returns with "cleaning_review" status and return the proposal to the frontend instead of a completed analysis.
+- Added `cleaning_proposal` to the `GET /analyze/{id}` response so the frontend can fetch it when polling.
+- When `approved_steps` are provided, the Claude cleaning call is skipped entirely — no wasted API call.
+
+### Why
+- Previously, Claude decided how to clean the data and executed immediately — the user had zero control over what happened to their data.
+- Data cleaning decisions are subjective — a data scientist might disagree with Claude's choice (e.g., fill with median vs. mean, or keep outlier rows that Claude would drop).
+- Enriching each step with real stats (e.g., "423 missing values, 12.3%") gives the user enough information to make an informed decision — not just a reason string from Claude.
+- The propose-then-approve pattern is standard in professional data tools — users expect to review destructive operations before they run.
+- Skipping the Claude call on Phase 2 saves money and time — when the user sends approved steps, there's no need to ask Claude again.
+
+### How
+1. `run_eda` now accepts `approved_steps=None` parameter — `None` means "first run, propose", a list means "user approved these, execute them".
+2. After Claude returns cleaning steps, if `approved_steps is None`, each step is enriched with column-level stats from the DataFrame, saved to `analysis["cleaning_proposal"]`, status set to "cleaning_review", and function returns early.
+3. When `approved_steps` is provided, the code skips the Claude cleaning call entirely — `cleaning_steps` is set directly from the approved list.
+4. `POST /analyze` checks the return value from `run_eda` — if status is "cleaning_review", returns the proposal to the client instead of a completed analysis.
+5. New `POST /analyze/{id}/approve-cleaning` endpoint accepts `ApproveCleaningRequest(steps: list[dict])`, calls `run_eda(analysis_id, approved_steps=steps)`, then returns the completed preprocessing info.
+6. `GET /analyze/{id}` now includes `cleaning_proposal` in the response — the frontend can fetch this when it detects a "cleaning_review" status.
+
+---
+
+## 22. Interactive Cleaning Approval — Frontend (Review & Submit UI)
+
+**Date:** 2026-12-19  
+**Files Changed:**  
+- `data-weaver-ai/src/api/analyze.ts` (CleaningStep type + approveCleaning function)
+- `data-weaver-ai/src/pages/AnalysisWorkspace.tsx` (cleaning review state, polling handler, review card UI)
+
+### What
+- Defined `CleaningStep` interface in the API layer with all fields the backend sends (action, column, reason, stats).
+- Added `approveCleaning(analysisId, steps)` API function that calls `POST /analyze/{id}/approve-cleaning`.
+- Added `cleaningProposal` state, `checkedSteps` toggle set (all steps checked by default), and `submittingCleaning` loading flag.
+- Polling loop now handles `"cleaning_review"` status — stops polling, fetches the proposal from the GET endpoint, and shows the review card.
+- Review card shows each step as a clickable row: green with checkmark when approved, dimmed with X when skipped. Displays action, column, reason, and enriched stats.
+- Submit button sends only checked steps to the backend, then resumes normal analysis flow (fetch results, charts, insights).
+
+### Why
+- The backend now pauses at "cleaning_review" — without frontend handling, the user would see an infinite spinner since the polling loop only looked for "completed".
+- All steps are checked by default because Claude's suggestions are usually good — the user reviews and unchecks exceptions, not the other way around. This minimizes clicks for the common case.
+- Showing real stats (e.g., "423 missing values, 12.3%") alongside Claude's reason gives the user enough context to make an informed decision — they don't need to look at the raw data separately.
+- The clickable row pattern (instead of a separate checkbox) is easier on mobile and requires less precision — the entire row is the target.
+- No new components or files created — all changes fit within existing files.
+
+### How
+1. `CleaningStep` interface in `analyze.ts` matches the enriched backend shape — action, column, reason, value, missing_count, missing_pct, total_rows, duplicate_count.
+2. `approveCleaning` sends a POST to `/analyze/{id}/approve-cleaning` with the filtered steps array.
+3. `JobStatus` type in the workspace updated to include `'cleaning_review'` as a valid status string.
+4. Both the initial fetch and the polling interval now check for `status === 'cleaning_review'` — stop polling, fetch proposal via GET, initialize all steps as checked.
+5. `handleApproveCleaning` filters `cleaningProposal` by `checkedSteps`, calls `approveCleaning`, then continues the normal flow (fetchResults, ensureCharts, ensureInsights, fetchPreview).
+6. Review card renders between the processing status bar and the main tabs — only visible when `cleaningProposal` exists and analysis isn't completed.
+
+---
+

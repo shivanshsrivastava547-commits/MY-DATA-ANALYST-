@@ -7,12 +7,14 @@ from app.core.config import settings
 
 
 @shared_task(bind=True)
-def run_eda(self, analysis_id: str):
+def run_eda(self, analysis_id: str, approved_steps=None):
     from app.core.job_manager_file import (
         get_analysis,
         get_job_data,
         update_analysis_status,
         save_analysis,
+        _load_job,
+        _save_job,
     )
 
   
@@ -68,10 +70,12 @@ def run_eda(self, analysis_id: str):
             line += f", median={ref_stats[col]['median']:.2f}"
         col_lines.append(line)
 
-    # Ask Claude for per-column cleaning decisions
-    update_analysis_status(analysis_id, "running", progress=10, message="AI is deciding how to clean each column...")
+    # Ask Claude for per-column cleaning decisions (skip if user already approved steps)
     cleaning_steps = []
-    if settings.ANTHROPIC_API_KEY:
+    if approved_steps is not None:
+        cleaning_steps = approved_steps
+        update_analysis_status(analysis_id, "running", progress=10, message="Applying your approved cleaning steps...")
+    elif settings.ANTHROPIC_API_KEY:
         try:
             cleaning_prompt = f"""You are a data scientist cleaning a dataset. Return a JSON array of cleaning steps in execution order.
 
@@ -116,7 +120,28 @@ Return ONLY the JSON array. No markdown fences, no explanation."""
         except Exception as e:
             print(f"Intelligent cleaning failed: {e}")
 
-    # Execute cleaning steps one by one — each modifies the DataFrame for the next
+    # Phase 1: If Claude proposed steps and user hasn't approved yet, save proposal and pause
+    if cleaning_steps and approved_steps is None:
+        proposal = []
+        for step in cleaning_steps:
+            col = step.get("column")
+            enriched = {**step}
+            if col and col in df.columns:
+                enriched["missing_count"] = int(df[col].isnull().sum())
+                enriched["missing_pct"] = round(df[col].isnull().mean() * 100, 1)
+                enriched["total_rows"] = len(df)
+            elif step.get("action") == "drop_duplicates":
+                enriched["duplicate_count"] = original_duplicates
+            proposal.append(enriched)
+
+        job_data = _load_job(f"analysis_{analysis_id}") or {}
+        job_data["cleaning_proposal"] = proposal
+        _save_job(f"analysis_{analysis_id}", job_data)
+        update_analysis_status(analysis_id, "cleaning_review", progress=15, message="Waiting for your approval on cleaning decisions...")
+        return {"status": "cleaning_review", "proposal": proposal}
+
+    # Phase 2: Execute cleaning with approved steps
+
     executed_steps = []
     duplicates_removed = 0
     rows_removed_missing = 0
