@@ -23,7 +23,7 @@ import { useToast } from '@/hooks/use-toast';
 import { getAnalysisStatus } from '@/api/status';
 import { generateCharts, getCharts } from '@/api/charts';
 import { generateInsights, getInsights } from "@/api/insights";
-import { getAnalysisResults, approveCleaning, chatWithAnalysis, CleaningStep, ChatMessage } from '@/api/analyze';
+import { getAnalysisResults, approveCleaning, chatWithAnalysis, CleaningStep, ChatMessage, CodeResult } from '@/api/analyze';
 import { MessageCircle, Send } from 'lucide-react';
 import { getDataPreview } from '@/api/preview';
 import { exportPythonCode } from '@/api/export';
@@ -405,8 +405,9 @@ export default function AnalysisWorkspace() {
     setChatInput('');
     setChatLoading(true);
     try {
-      const res = await chatWithAnalysis(id, userMsg.content, chatMessages);
-      setChatMessages([...updatedHistory, { role: 'assistant', content: res.reply }]);
+      const historyForApi = chatMessages.map(({ role, content }) => ({ role, content }));
+      const res = await chatWithAnalysis(id, userMsg.content, historyForApi);
+      setChatMessages([...updatedHistory, { role: 'assistant', content: res.reply, code_results: res.code_results }]);
     } catch {
       setChatMessages([...updatedHistory, { role: 'assistant', content: 'Sorry, I had trouble processing that. Please try again.' }]);
     } finally {
@@ -1248,7 +1249,42 @@ export default function AnalysisWorkspace() {
                               ? 'bg-primary text-primary-foreground'
                               : 'bg-muted'
                           }`}>
-                            <div className="whitespace-pre-line">{msg.content}</div>
+                            <div className="whitespace-pre-line">{msg.content.replace(/```python\n[\s\S]*?```/g, '').trim()}</div>
+                            {msg.code_results?.map((cr, j) => (
+                              <div key={j} className="mt-3 border-t pt-3">
+                                {cr.type === 'table' && cr.columns && cr.rows && (
+                                  <div className="overflow-x-auto">
+                                    <table className="w-full text-xs">
+                                      <thead>
+                                        <tr className="border-b">
+                                          {cr.columns.map((col: string) => (
+                                            <th key={col} className="text-left p-1 font-medium">{col}</th>
+                                          ))}
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {cr.rows.map((row: unknown[], ri: number) => (
+                                          <tr key={ri} className="border-b border-border/40">
+                                            {row.map((val: unknown, ci: number) => (
+                                              <td key={ci} className="p-1">{String(val ?? '')}</td>
+                                            ))}
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                )}
+                                {cr.type === 'number' && (
+                                  <div className="text-lg font-bold text-primary">{Number(cr.value).toLocaleString()}</div>
+                                )}
+                                {cr.type === 'text' && (
+                                  <div className="text-xs whitespace-pre-line">{String(cr.value)}</div>
+                                )}
+                                {cr.type === 'error' && (
+                                  <div className="text-xs text-red-500">Error: {String(cr.value)}</div>
+                                )}
+                              </div>
+                            ))}
                           </div>
                         </div>
                       ))}

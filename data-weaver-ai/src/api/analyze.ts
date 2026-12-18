@@ -57,6 +57,14 @@ export async function approveCleaning(
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
+  code_results?: CodeResult[];
+}
+
+export interface CodeResult {
+  type: "table" | "number" | "text" | "error" | "none";
+  value?: unknown;
+  columns?: string[];
+  rows?: unknown[][];
 }
 
 export async function chatWithAnalysis(
@@ -68,7 +76,7 @@ export async function chatWithAnalysis(
     message,
     history,
   });
-  return res.data as { reply: string };
+  return res.data as { reply: string; code_results?: CodeResult[] };
 }
 
 export async function getAnalysisResults(analysisId: string) {

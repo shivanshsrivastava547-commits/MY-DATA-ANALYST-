@@ -780,3 +780,35 @@
 
 ---
 
+## 28. Chat Level 2 — Code Execution on Cleaned Data
+
+**Date:** 2026-12-19  
+**Files Changed:**  
+- `backend/app/routers/analyze.py` (code extraction, sandboxed execution, DataFrame loading)
+- `data-weaver-ai/src/api/analyze.ts` (CodeResult type, updated return type)
+- `data-weaver-ai/src/pages/AnalysisWorkspace.tsx` (render tables/numbers/errors in chat)
+
+### What
+- Claude can now write pandas code in ```python blocks when the user asks a computation question (e.g., "top 5 products by revenue").
+- Backend extracts code blocks from Claude's response, executes each in a restricted namespace with only `pd`, `np`, and `df` available.
+- Code must set a `result` variable — returned as table (DataFrame/Series, capped at 50 rows), number, text, or error.
+- Frontend strips code blocks from Claude's text and renders the execution results inline: tables with headers, bold numbers, or red error messages.
+- `code_results` are stored on messages locally but stripped before sending history to the API — backend only needs role + content.
+
+### Why
+- Level 1 chat could only discuss existing stats. If the user asks "average salary by department" or "customers who bought more than 3 times", Level 1 can't compute it. Level 2 can — it runs actual pandas on the actual cleaned data.
+- Restricted `__builtins__` (no `import`, `open`, `os`, `subprocess`) prevents code from accessing the filesystem or network — Claude literally cannot escape the sandbox.
+- `df.copy()` ensures code can't mutate the stored DataFrame — each execution is isolated.
+- Capping tables at 50 rows and text at 2000 chars prevents massive responses from blowing up the frontend.
+- Stripping code blocks from display text avoids showing raw Python to non-technical users — they see the explanation + the result table.
+
+### How
+1. `_load_analysis_df` reads the cleaned data from the job store (same data the EDA ran on) and returns a DataFrame.
+2. `_extract_code_blocks` uses regex to find ```python...``` blocks in Claude's response.
+3. `_execute_code` runs each block with `exec()` in a namespace containing only `pd`, `np`, `df`, and safe builtins (len, range, int, float, etc.). Checks `namespace["result"]` after execution.
+4. Result type detection: DataFrame → table with columns + rows, Series → single-column table, int/float → number, else → string. Errors caught and returned as `{type: "error"}`.
+5. Frontend `msg.content.replace(/```python...```/g, '')` strips code from display. Each `code_result` renders below the text: tables as `<table>`, numbers as bold primary text, errors as red text.
+6. System prompt updated to instruct Claude: use ```python blocks, store result in `result`, keep DataFrames small, explain findings after the code.
+
+---
+

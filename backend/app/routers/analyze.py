@@ -7,6 +7,9 @@ from app.core.config import settings
 from anthropic import Anthropic
 from typing import Any
 import uuid
+import re
+import pandas as pd
+import numpy as np
 
 router = APIRouter()
 
@@ -141,6 +144,51 @@ def _build_chat_context(analysis: dict) -> str:
     return "\n\n".join(parts)
 
 
+def _load_analysis_df(analysis: dict):
+    job_id = analysis.get("job_id")
+    if not job_id:
+        return None
+    job = get_job_data(job_id)
+    if not job or "data" not in job:
+        return None
+    if isinstance(job["data"], dict):
+        return pd.DataFrame.from_dict(job["data"])
+    return pd.DataFrame(job["data"])
+
+
+def _execute_code(code: str, df: pd.DataFrame) -> dict:
+    allowed_builtins = {
+        "len": len, "range": range, "int": int, "float": float,
+        "str": str, "list": list, "dict": dict, "tuple": tuple,
+        "sorted": sorted, "round": round, "abs": abs, "sum": sum,
+        "min": min, "max": max, "enumerate": enumerate, "zip": zip,
+        "True": True, "False": False, "None": None, "print": lambda *a: None,
+    }
+    namespace = {"pd": pd, "np": np, "df": df.copy(), "__builtins__": allowed_builtins}
+    try:
+        exec(code, namespace)
+    except Exception as e:
+        return {"type": "error", "value": str(e)}
+
+    result = namespace.get("result")
+    if result is None:
+        return {"type": "none", "value": "Code ran but no `result` variable was set."}
+    if isinstance(result, pd.DataFrame):
+        if len(result) > 50:
+            result = result.head(50)
+        return {"type": "table", "columns": list(result.columns), "rows": result.values.tolist()}
+    if isinstance(result, pd.Series):
+        result = result.head(50)
+        return {"type": "table", "columns": [result.name or "value"], "rows": [[v] for v in result.tolist()]}
+    if isinstance(result, (int, float, np.integer, np.floating)):
+        return {"type": "number", "value": float(result)}
+    return {"type": "text", "value": str(result)[:2000]}
+
+
+def _extract_code_blocks(text: str) -> list[str]:
+    return re.findall(r"```python\n(.*?)```", text, re.DOTALL)
+
+
 @router.post("/{analysis_id}/chat")
 async def chat_with_analysis(analysis_id: str, request: ChatRequest, token_data: TokenData = Depends(get_current_user)):
     analysis = get_analysis(analysis_id)
@@ -155,15 +203,20 @@ async def chat_with_analysis(analysis_id: str, request: ChatRequest, token_data:
 
     context = _build_chat_context(analysis)
 
-    system_prompt = f"""You are a data analyst assistant. The user has uploaded a dataset and completed an analysis. Below is everything you know about the data and what was found.
+    system_prompt = f"""You are a data analyst assistant. The user has uploaded a dataset and completed an analysis. You have access to the cleaned DataFrame as `df`.
 
 {context}
 
 Rules:
 - Answer based on the analysis data above. Be specific — reference actual column names, values, and numbers.
-- If the user asks something you can't answer from the available data, say so clearly.
-- Keep answers concise but informative. Use numbers when available.
-- You can suggest follow-up questions or investigations the user might want to pursue."""
+- When the user asks a question that needs computation (groupby, filter, aggregation, comparison), write pandas code in a ```python block.
+- In your code, `df` is the cleaned DataFrame. Use `pd` and `np` as needed.
+- Always store your final answer in a variable called `result` — this is what gets returned to the user.
+- `result` can be: a number, a string, a DataFrame, or a Series.
+- Keep DataFrames small (top 20-30 rows). Use .head(), .nlargest(), .nsmallest().
+- If you can answer from the stats above without code, just answer directly — don't write unnecessary code.
+- Keep answers concise. Explain what the code found in plain language after the code block.
+- You can suggest follow-up questions the user might want to pursue."""
 
     messages = [{"role": m.role, "content": m.content} for m in request.history]
     messages.append({"role": "user", "content": request.message})
@@ -171,9 +224,19 @@ Rules:
     client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
     resp = client.messages.create(
         model=settings.ANTHROPIC_MODEL,
-        max_tokens=1000,
+        max_tokens=1500,
         system=system_prompt,
         messages=messages,
     )
 
-    return {"reply": resp.content[0].text}
+    reply_text = resp.content[0].text
+    code_blocks = _extract_code_blocks(reply_text)
+    code_results = []
+
+    if code_blocks:
+        df = _load_analysis_df(analysis)
+        if df is not None:
+            for code in code_blocks:
+                code_results.append(_execute_code(code, df))
+
+    return {"reply": reply_text, "code_results": code_results}
