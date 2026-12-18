@@ -9,6 +9,12 @@ export interface CleaningStep {
   missing_pct?: number;
   total_rows?: number;
   duplicate_count?: number;
+  category?: string;
+  assessment?: string;
+  outlier_count?: number;
+  outlier_pct?: number;
+  lower_bound?: number;
+  upper_bound?: number;
 }
 
 export async function startAnalysis(

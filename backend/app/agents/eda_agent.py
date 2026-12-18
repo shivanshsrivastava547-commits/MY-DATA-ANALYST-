@@ -181,6 +181,20 @@ Return ONLY the JSON array. No markdown fences, no explanation."""
                     df = df.drop_duplicates()
                     duplicates_removed = n
                     step["affected"] = f"{n} rows removed"
+                elif a == "cap_outliers" and col in df.columns and pd.api.types.is_numeric_dtype(df[col]):
+                    lb, ub = step.get("lower_bound"), step.get("upper_bound")
+                    if lb is not None and ub is not None:
+                        n_low = int((df[col] < lb).sum())
+                        n_high = int((df[col] > ub).sum())
+                        df[col] = df[col].clip(lower=lb, upper=ub)
+                        step["affected"] = f"{n_low + n_high} values capped to [{lb}, {ub}]"
+                elif a == "remove_outliers" and col in df.columns and pd.api.types.is_numeric_dtype(df[col]):
+                    lb, ub = step.get("lower_bound"), step.get("upper_bound")
+                    if lb is not None and ub is not None:
+                        mask = (df[col] >= lb) & (df[col] <= ub)
+                        n = int((~mask).sum())
+                        df = df[mask]
+                        step["affected"] = f"{n} rows removed"
                 executed_steps.append(step)
             except Exception:
                 pass
@@ -312,11 +326,16 @@ Return ONLY the JSON array. No markdown fences, no explanation."""
                     line += f"\n  High: {info['high_examples']} ({info['high_count']} above {info['upper_bound']})"
                 o_lines.append(line)
 
-            outlier_prompt = f"""You are a data analyst reviewing outliers detected via IQR method. For each column, write ONE sentence: are these likely data errors, legitimate extreme values, or placeholder values? Be specific about the values.
+            outlier_prompt = f"""You are a data analyst reviewing outliers detected via IQR method. For each column, assess the outliers and recommend an action.
 
 {chr(10).join(o_lines)}
 
-Return ONLY a JSON object where keys are column names and values are your one-sentence assessment. No markdown."""
+For each column return a JSON object with:
+- "assessment": one sentence — are these data errors, legitimate extreme values, or placeholders?
+- "action": one of "keep" (legitimate values, don't touch), "cap" (clip to bounds — for data errors at extremes), "remove" (drop rows — for clearly invalid entries)
+- "reason": why you chose this action
+
+Return ONLY a JSON object where keys are column names. No markdown."""
 
             client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
             resp = client.messages.create(
@@ -331,11 +350,47 @@ Return ONLY a JSON object where keys are column names and values are your one-se
             assessments = json.loads(raw)
             for col in outlier_info:
                 if col in assessments:
-                    outlier_info[col]["assessment"] = assessments[col]
+                    val = assessments[col]
+                    if isinstance(val, dict):
+                        outlier_info[col]["assessment"] = val.get("assessment", "")
+                        outlier_info[col]["recommended_action"] = val.get("action", "keep")
+                        outlier_info[col]["action_reason"] = val.get("reason", "")
+                    else:
+                        outlier_info[col]["assessment"] = str(val)
         except Exception as e:
             print(f"Outlier assessment failed: {e}")
 
     eda["outlier_analysis"] = outlier_info
+
+    # Outlier proposal — pause if Claude recommends cap/remove and this isn't already an outlier re-entry
+    has_outlier_steps = approved_steps is not None and any(
+        s.get("action") in ("cap_outliers", "remove_outliers", "keep_outliers") for s in approved_steps
+    )
+    if not has_outlier_steps and outlier_info:
+        outlier_proposal = []
+        for col, info in outlier_info.items():
+            action = info.get("recommended_action", "keep")
+            if action in ("cap", "remove"):
+                outlier_proposal.append({
+                    "action": f"{action}_outliers",
+                    "column": col,
+                    "reason": info.get("action_reason", info.get("assessment", "")),
+                    "assessment": info.get("assessment", ""),
+                    "outlier_count": info["total"],
+                    "outlier_pct": info["percentage"],
+                    "lower_bound": info["lower_bound"],
+                    "upper_bound": info["upper_bound"],
+                    "category": "outlier",
+                })
+        if outlier_proposal:
+            from app.core.job_manager_file import save_job_data
+            save_job_data(job_id, {"filename": job.get("filename"), "data": df.to_dict(orient="list")})
+            save_analysis(analysis_id, eda)
+            job_data = _load_job(f"analysis_{analysis_id}") or {}
+            job_data["cleaning_proposal"] = outlier_proposal
+            _save_job(f"analysis_{analysis_id}", job_data)
+            update_analysis_status(analysis_id, "cleaning_review", progress=65, message="Review outlier treatment before continuing...")
+            return {"status": "cleaning_review", "proposal": outlier_proposal}
 
     update_analysis_status(analysis_id, "running", progress=70, message="Analyzing categories and correlations...")
 

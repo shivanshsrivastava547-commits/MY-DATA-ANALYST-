@@ -618,3 +618,36 @@
 
 ---
 
+## 23. Outlier Treatment — Claude Recommends, User Approves
+
+**Date:** 2026-12-19  
+**Files Changed:**  
+- `backend/app/agents/eda_agent.py` (outlier prompt returns action, second pause point, cap/remove executor)
+- `data-weaver-ai/src/api/analyze.ts` (outlier fields in CleaningStep)
+- `data-weaver-ai/src/pages/AnalysisWorkspace.tsx` (outlier-specific review card styling)
+
+### What
+- Modified the outlier assessment prompt so Claude returns an action (keep/cap/remove) alongside the assessment, with a reason for each.
+- Added `cap_outliers` and `remove_outliers` actions to the step executor — cap clips values to IQR bounds, remove drops rows outside bounds.
+- After outlier detection, if Claude recommends cap or remove for any column, the function saves the cleaned data, builds an outlier proposal, and pauses for user approval (second "cleaning_review" round).
+- Added loop prevention: if `approved_steps` already contains outlier actions, skip the outlier proposal to prevent infinite re-detection.
+- Frontend review card adapts: orange border + AlertTriangle icon for outlier proposals, blue border + Brain icon for cleaning proposals. Shows outlier count, percentage, and bounds.
+- Same approve/skip UI — user unchecks outlier treatments they disagree with.
+
+### Why
+- We already detected outliers and showed Claude's assessment, but the user couldn't act on them — it was display-only. Now Claude recommends a specific action and the user decides.
+- Cap vs. remove is a judgment call that depends on context — a $500K salary might be a real executive salary (keep) or a data entry error (cap). Only the user knows.
+- Running outlier detection on cleaned data (after missing values are handled) gives accurate results — that's why it's a second pause, not part of the first proposal.
+- Reusing the same review card UI means zero new components — the `category: "outlier"` field drives the visual difference.
+- The loop prevention check is essential — after capping outliers, re-detection would find fewer outliers and potentially suggest more actions indefinitely.
+
+### How
+1. Outlier prompt now asks Claude for a JSON object per column with `assessment`, `action` (keep/cap/remove), and `reason` — same compact summary, one extra field per column.
+2. Response parsing handles both new format (dict with assessment+action) and old format (plain string) for backwards compatibility.
+3. After assessment, columns with action "cap" or "remove" are collected into an outlier proposal with enriched stats (outlier_count, pct, bounds), tagged with `category: "outlier"`.
+4. Before pausing, cleaned data is saved to the job and partial EDA is saved — so the next call loads clean data and applies outlier actions.
+5. `cap_outliers` uses `df[col].clip(lower=lb, upper=ub)` — Pandas built-in, single line, no manual loops. `remove_outliers` filters rows where column value is within bounds.
+6. Frontend checks `cleaningProposal[0]?.category === 'outlier'` to switch card header, description, border color, and icon — minimal conditional, no new state.
+
+---
+

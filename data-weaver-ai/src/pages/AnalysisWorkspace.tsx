@@ -530,14 +530,20 @@ export default function AnalysisWorkspace() {
 
         {/* Cleaning Review */}
         {cleaningProposal && analysis.status !== 'completed' && (
-          <Card className="mb-8 border-blue-500/30 bg-blue-500/5">
+          <Card className={`mb-8 ${cleaningProposal[0]?.category === 'outlier' ? 'border-orange-500/30 bg-orange-500/5' : 'border-blue-500/30 bg-blue-500/5'}`}>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <Brain className="h-5 w-5 text-blue-400" />
-                Review Cleaning Proposal
+                {cleaningProposal[0]?.category === 'outlier' ? (
+                  <AlertTriangle className="h-5 w-5 text-orange-400" />
+                ) : (
+                  <Brain className="h-5 w-5 text-blue-400" />
+                )}
+                {cleaningProposal[0]?.category === 'outlier' ? 'Review Outlier Treatment' : 'Review Cleaning Proposal'}
               </CardTitle>
               <CardDescription>
-                Claude analyzed your data and suggests these cleaning steps. Review each one — uncheck any you want to skip.
+                {cleaningProposal[0]?.category === 'outlier'
+                  ? 'Claude assessed the outliers in your data. Review each recommendation — uncheck any you want to skip.'
+                  : 'Claude analyzed your data and suggests these cleaning steps. Review each one — uncheck any you want to skip.'}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -574,6 +580,16 @@ export default function AnalysisWorkspace() {
                     {step.duplicate_count !== undefined && (
                       <p className="text-xs text-muted-foreground/70 mt-1">
                         {step.duplicate_count} duplicate rows found
+                      </p>
+                    )}
+                    {step.outlier_count !== undefined && (
+                      <p className="text-xs text-muted-foreground/70 mt-1">
+                        {step.outlier_count} outliers ({step.outlier_pct}%) outside [{step.lower_bound?.toLocaleString()} – {step.upper_bound?.toLocaleString()}]
+                      </p>
+                    )}
+                    {step.assessment && (
+                      <p className="text-xs text-muted-foreground/70 mt-1 italic">
+                        {step.assessment}
                       </p>
                     )}
                   </div>
