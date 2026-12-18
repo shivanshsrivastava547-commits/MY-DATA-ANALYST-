@@ -54,6 +54,23 @@ export async function approveCleaning(
   return res.data;
 }
 
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export async function chatWithAnalysis(
+  analysisId: string,
+  message: string,
+  history: ChatMessage[]
+) {
+  const res = await backend.post(`/analyze/${analysisId}/chat`, {
+    message,
+    history,
+  });
+  return res.data as { reply: string };
+}
+
 export async function getAnalysisResults(analysisId: string) {
   const res = await backend.get(`/analyze/${analysisId}`);
   return res.data as {

@@ -23,7 +23,8 @@ import { useToast } from '@/hooks/use-toast';
 import { getAnalysisStatus } from '@/api/status';
 import { generateCharts, getCharts } from '@/api/charts';
 import { generateInsights, getInsights } from "@/api/insights";
-import { getAnalysisResults, approveCleaning, CleaningStep } from '@/api/analyze';
+import { getAnalysisResults, approveCleaning, chatWithAnalysis, CleaningStep, ChatMessage } from '@/api/analyze';
+import { MessageCircle, Send } from 'lucide-react';
 import { getDataPreview } from '@/api/preview';
 import { exportPythonCode } from '@/api/export';
 
@@ -160,6 +161,9 @@ export default function AnalysisWorkspace() {
   const [cleaningProposal, setCleaningProposal] = useState<CleaningStep[] | null>(null);
   const [checkedSteps, setCheckedSteps] = useState<Set<number>>(new Set());
   const [submittingCleaning, setSubmittingCleaning] = useState(false);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatLoading, setChatLoading] = useState(false);
   const { toast } = useToast();
 
   const keyFindings = useMemo(() => {
@@ -391,6 +395,23 @@ export default function AnalysisWorkspace() {
       else next.add(index);
       return next;
     });
+  };
+
+  const handleChatSend = async () => {
+    if (!id || !chatInput.trim() || chatLoading) return;
+    const userMsg: ChatMessage = { role: 'user', content: chatInput.trim() };
+    const updatedHistory = [...chatMessages, userMsg];
+    setChatMessages(updatedHistory);
+    setChatInput('');
+    setChatLoading(true);
+    try {
+      const res = await chatWithAnalysis(id, userMsg.content, chatMessages);
+      setChatMessages([...updatedHistory, { role: 'assistant', content: res.reply }]);
+    } catch {
+      setChatMessages([...updatedHistory, { role: 'assistant', content: 'Sorry, I had trouble processing that. Please try again.' }]);
+    } finally {
+      setChatLoading(false);
+    }
   };
 
   const parsePlotFigure = (figure?: string) => {
@@ -670,6 +691,10 @@ export default function AnalysisWorkspace() {
             <TabsTrigger value="charts">Visualizations</TabsTrigger>
             <TabsTrigger value="insights">AI Insights</TabsTrigger>
             <TabsTrigger value="data">Data Preview</TabsTrigger>
+            <TabsTrigger value="chat">
+              <MessageCircle className="mr-1 h-4 w-4" />
+              Chat
+            </TabsTrigger>
           </TabsList>
 
           <TabsContent value="overview" className="space-y-6">
@@ -1182,6 +1207,75 @@ export default function AnalysisWorkspace() {
                     </div>
                   </ScrollArea>
                 )}
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="chat">
+            <Card className="h-[600px] flex flex-col">
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2">
+                  <MessageCircle className="h-5 w-5 text-primary" />
+                  Ask About Your Data
+                </CardTitle>
+                <CardDescription>Chat with Claude about your analysis — ask questions, request explanations, or explore your data further.</CardDescription>
+              </CardHeader>
+              <CardContent className="flex-1 flex flex-col min-h-0">
+                <ScrollArea className="flex-1 pr-4 mb-4">
+                  {chatMessages.length === 0 ? (
+                    <div className="text-center text-muted-foreground py-12">
+                      <Brain className="h-12 w-12 mx-auto mb-4 opacity-50" />
+                      <p className="font-medium mb-2">Start a conversation</p>
+                      <p className="text-sm">Try asking:</p>
+                      <div className="mt-3 space-y-2">
+                        {['What are the key patterns in this data?', 'Which columns are most correlated and why?', 'What should I investigate next?'].map((q) => (
+                          <button
+                            key={q}
+                            onClick={() => { setChatInput(q); }}
+                            className="block mx-auto text-sm text-primary hover:underline"
+                          >
+                            "{q}"
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {chatMessages.map((msg, i) => (
+                        <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                          <div className={`max-w-[80%] rounded-lg p-3 text-sm ${
+                            msg.role === 'user'
+                              ? 'bg-primary text-primary-foreground'
+                              : 'bg-muted'
+                          }`}>
+                            <div className="whitespace-pre-line">{msg.content}</div>
+                          </div>
+                        </div>
+                      ))}
+                      {chatLoading && (
+                        <div className="flex justify-start">
+                          <div className="bg-muted rounded-lg p-3">
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </ScrollArea>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleChatSend(); } }}
+                    placeholder="Ask anything about your data..."
+                    className="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    disabled={chatLoading}
+                  />
+                  <Button onClick={handleChatSend} disabled={chatLoading || !chatInput.trim()} size="icon">
+                    <Send className="h-4 w-4" />
+                  </Button>
+                </div>
               </CardContent>
             </Card>
           </TabsContent>

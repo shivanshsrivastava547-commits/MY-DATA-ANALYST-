@@ -747,3 +747,36 @@
 
 ---
 
+## 27. Analysis Chat — Ask Questions About Your Data
+
+**Date:** 2026-12-19  
+**Files Changed:**  
+- `backend/app/routers/analyze.py` (chat endpoint + context builder)
+- `data-weaver-ai/src/api/analyze.ts` (ChatMessage type + chatWithAnalysis function)
+- `data-weaver-ai/src/pages/AnalysisWorkspace.tsx` (Chat tab with message UI)
+
+### What
+- Added `POST /analyze/{id}/chat` endpoint that accepts a message + conversation history, builds compact context from analysis data, sends to Claude, returns the reply.
+- Context builder `_build_chat_context` extracts: column stats, cleaning steps executed, outlier assessments, first look narrative, and insights summary — all in ~500 tokens.
+- Added `chatWithAnalysis` API function and `ChatMessage` type on the frontend.
+- New "Chat" tab in AnalysisWorkspace with: message list, input box, suggested starter questions, typing indicator.
+- Messages display as chat bubbles — user messages right-aligned (primary color), assistant left-aligned (muted).
+- Conversation history is sent with each request so Claude maintains multi-turn context.
+
+### Why
+- The app generated a fixed report — users could only read, not ask follow-up questions. A real data analyst answers questions, and so should this tool.
+- Building context from the analysis JSON (not the raw data) keeps token cost low — ~500 tokens of summary vs. potentially millions of tokens of raw data.
+- Conversation history on the frontend (not stored on backend) is simpler — no new storage, and if the user refreshes, chat resets cleanly.
+- Suggested starter questions lower the barrier — users who don't know what to ask get three relevant options.
+- The chat endpoint is auth-protected (`get_current_user`) and checks `user_id` ownership — users can only chat about their own analyses.
+
+### How
+1. `_build_chat_context` reads the analysis JSON and builds sections: dataset shape + per-column stats, cleaning steps with reasons and effects, outlier assessments, first look text, and insights (capped at 800 chars).
+2. System prompt tells Claude its role, gives the context, and sets rules: be specific with numbers, say when it can't answer, suggest follow-ups.
+3. Frontend sends `{ message, history }` — history is the full conversation so far. Backend prepends the system prompt and appends the new message.
+4. Chat tab uses a fixed 600px height card with ScrollArea for messages — keeps the layout stable as messages accumulate.
+5. Input handles Enter key to send, disabled during loading, Send button with icon.
+6. Starter questions are clickable — they populate the input field so the user can send or edit before submitting.
+
+---
+
