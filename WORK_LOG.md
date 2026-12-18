@@ -521,3 +521,36 @@
 
 ---
 
+## 20. Add Live Progress Messages During Analysis
+
+**Date:** 2026-12-19  
+**Files Changed:**
+- `backend/app/core/job_manager_file.py` (add `message` to status updates and status API)
+- `backend/app/agents/eda_agent.py` (descriptive messages at each step)
+- `backend/app/agents/chart_agent.py` (descriptive messages at each step)
+- `backend/app/agents/insight_agent.py` (descriptive messages at each step)
+
+### What
+- Added optional `message` parameter to `update_analysis_status` — saves alongside `status` and `progress`.
+- Added `message` to `get_status` return dict — now the API sends the message to the frontend.
+- Added descriptive messages to every `update_analysis_status` call across all 3 agents (EDA, charts, insights).
+- Messages describe what's happening: "AI is deciding how to clean each column...", "Detecting outliers...", "Claude is writing your first look...", "Generating distribution charts...", etc.
+- The frontend already displays `processingStatus.message || 'Processing...'` — zero frontend changes needed.
+
+### Why
+- The user previously saw only a progress bar and "Processing..." during the entire analysis — no idea what was happening behind the scenes.
+- All the intelligent features we built (AI cleaning, outlier detection, first look narrative) were invisible during execution — the user only saw results after completion.
+- Descriptive messages make the app feel alive — the user sees "AI is deciding how to clean each column..." and knows the app is doing something smart, not just loading.
+- The frontend was already built to display messages (`processingStatus.message || 'Processing...'` on line 457) — it just never received one because the backend never sent one.
+- This builds user trust — seeing each step in real-time helps users understand and appreciate the analysis process.
+
+### How
+1. Added `message: str = None` parameter to `update_analysis_status` — optional so all existing calls without a message still work unchanged.
+2. Only saves `message` to the JSON when it's not `None` — avoids cluttering the data for calls that don't pass a message.
+3. Added `"message": data.get("message")` to `get_status` return dict — the API now includes the message in the polling response.
+4. Added descriptive messages to 7 progress points in `eda_agent.py`: loading, cleaning, stats, outliers, distributions, categories, saving.
+5. Added descriptive messages to 6 progress points in `chart_agent.py`: loading, distributions, correlations, tables, saving.
+6. Added descriptive messages to 5 progress points in `insight_agent.py`: preparing, first look, full report, Claude analyzing, saving.
+
+---
+

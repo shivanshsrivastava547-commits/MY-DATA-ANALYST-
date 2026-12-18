@@ -52,7 +52,7 @@ def generate_charts(self, analysis_id: str):
     if not job or "data" not in job:
         raise ValueError(f"Job data not found for job_id={job_id}")
 
-    update_analysis_status(analysis_id, "running", progress=10)
+    update_analysis_status(analysis_id, "running", progress=10, message="Loading data for visualization...")
 
     if isinstance(job["data"], dict):
         df = pd.DataFrame.from_dict(job["data"])
@@ -62,7 +62,7 @@ def generate_charts(self, analysis_id: str):
     if df.empty:
         raise ValueError("Failed to load dataframe")
 
-    update_analysis_status(analysis_id, "running", progress=30)
+    update_analysis_status(analysis_id, "running", progress=30, message="Generating distribution charts...")
 
     charts = []
 
@@ -178,9 +178,9 @@ def generate_charts(self, analysis_id: str):
             "data": fig.to_json(),
         })
 
-    update_analysis_status(analysis_id, "running", progress=60)
+    update_analysis_status(analysis_id, "running", progress=60, message="Building correlation and category charts...")
 
-  
+
     if len(numeric_cols) > 1:
         corr = df[numeric_cols].corr()
         fig = px.imshow(
@@ -274,9 +274,9 @@ def generate_charts(self, analysis_id: str):
             "data": fig.to_json(),
         })
 
-    update_analysis_status(analysis_id, "running", progress=85)
+    update_analysis_status(analysis_id, "running", progress=85, message="Creating summary tables...")
 
-    
+
     if numeric_cols:
         stats_data = []
         for col in numeric_cols:
@@ -319,10 +319,10 @@ def generate_charts(self, analysis_id: str):
             "data": fig.to_json(),
         })
 
-    update_analysis_status(analysis_id, "running", progress=95)
+    update_analysis_status(analysis_id, "running", progress=95, message="Saving visualizations...")
 
     save_charts(analysis_id, charts)
-    update_analysis_status(analysis_id, "completed", progress=100)
+    update_analysis_status(analysis_id, "completed", progress=100, message="Charts complete")
 
     return {"analysis_id": analysis_id, "charts": charts}
 

@@ -139,13 +139,13 @@ def save_analysis(analysis_id: str, eda_result: dict):
 
 
 
-def update_analysis_status(analysis_id: str, status: str, progress: int):
+def update_analysis_status(analysis_id: str, status: str, progress: int, message: str = None):
     """Update analysis status"""
     analysis = _load_job(f"analysis_{analysis_id}") or {}
-    analysis.update({
-        "status": status,
-        "progress": progress,
-    })
+    update = {"status": status, "progress": progress}
+    if message is not None:
+        update["message"] = message
+    analysis.update(update)
     _save_job(f"analysis_{analysis_id}", analysis)
 
 
@@ -198,4 +198,5 @@ def get_status(entity_id: str, entity_type: str = "job") -> Dict[str, Any]:
     return {
         "status": data.get("status", "unknown"),
         "progress": data.get("progress", 0),
+        "message": data.get("message"),
     }

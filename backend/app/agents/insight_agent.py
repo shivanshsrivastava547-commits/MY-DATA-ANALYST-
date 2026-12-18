@@ -61,10 +61,11 @@ def generate_insights(self, analysis_id: str):
     if not analysis:
         raise ValueError(f"Analysis not found for analysis_id={analysis_id}")
 
-    update_analysis_status(analysis_id, "running", progress=10)
+    update_analysis_status(analysis_id, "running", progress=10, message="Preparing data for AI analysis...")
 
     eda_data = analysis.get("eda", {})
 
+    update_analysis_status(analysis_id, "running", progress=15, message="Claude is writing your first look...")
     # --- First Look: short narrative about what this data is ---
     first_look_text = None
     if settings.ANTHROPIC_API_KEY:
@@ -107,14 +108,14 @@ Write conversationally, like you're briefing a colleague. Be specific — refere
         job_data["first_look"] = first_look_text
         _save_job(f"analysis_{analysis_id}", job_data)
 
-    update_analysis_status(analysis_id, "running", progress=30)
+    update_analysis_status(analysis_id, "running", progress=30, message="Generating detailed analysis report...")
 
     # --- Full Insights: detailed analysis report ---
     insights_text = None
 
     if settings.ANTHROPIC_API_KEY:
         try:
-            update_analysis_status(analysis_id, "running", progress=50)
+            update_analysis_status(analysis_id, "running", progress=50, message="Claude is analyzing your data...")
 
             prompt = f"""You are a senior data analyst expert. Analyze the following EDA results and provide a comprehensive, detailed report.
 
@@ -159,10 +160,10 @@ Format your response with clear sections and bullet points. Be specific and quan
     if not insights_text:
         insights_text = generate_synthetic_insights(eda_data)
 
-    update_analysis_status(analysis_id, "running", progress=80)
+    update_analysis_status(analysis_id, "running", progress=80, message="Saving insights...")
 
-    
+
     save_insights(analysis_id, insights_text)
-    update_analysis_status(analysis_id, "completed", progress=100)
+    update_analysis_status(analysis_id, "completed", progress=100, message="Analysis complete")
 
     return {"analysis_id": analysis_id, "insights": insights_text}

@@ -26,7 +26,7 @@ def run_eda(self, analysis_id: str):
     if not job or "data" not in job:
         raise ValueError(f"Job data not found for job_id={job_id}")
 
-    update_analysis_status(analysis_id, "running", progress=10)
+    update_analysis_status(analysis_id, "running", progress=5, message="Loading and normalizing data...")
 
     if isinstance(job["data"], dict):
         df = pd.DataFrame.from_dict(job["data"])
@@ -69,6 +69,7 @@ def run_eda(self, analysis_id: str):
         col_lines.append(line)
 
     # Ask Claude for per-column cleaning decisions
+    update_analysis_status(analysis_id, "running", progress=10, message="AI is deciding how to clean each column...")
     cleaning_steps = []
     if settings.ANTHROPIC_API_KEY:
         try:
@@ -195,7 +196,7 @@ Return ONLY the JSON array. No markdown fences, no explanation."""
     eda["sample_values"] = {col: [str(v) for v in df[col].dropna().head(3).tolist()] for col in df.columns}
     eda["preprocessing"] = preprocessing_info
 
-    update_analysis_status(analysis_id, "running", progress=30)
+    update_analysis_status(analysis_id, "running", progress=30, message="Computing column statistics...")
 
     eda["missing_values"] = {
         col: int(df[col].isnull().sum()) for col in df.columns
@@ -204,7 +205,7 @@ Return ONLY the JSON array. No markdown fences, no explanation."""
         col: round(100 * df[col].isnull().sum() / len(df), 2) for col in df.columns
     }
 
-    update_analysis_status(analysis_id, "running", progress=50)
+    update_analysis_status(analysis_id, "running", progress=50, message="Analyzing numeric distributions...")
 
   
     numeric_cols = df.select_dtypes(include="number").columns.tolist()
@@ -248,6 +249,7 @@ Return ONLY the JSON array. No markdown fences, no explanation."""
                 "kurtosis": safe_float(df[col].kurtosis()),
             }
 
+    update_analysis_status(analysis_id, "running", progress=60, message="Detecting outliers...")
     # Outlier detection — reuses q25/q75 already computed above
     outlier_info = {}
     for col in numeric_cols:
@@ -310,7 +312,7 @@ Return ONLY a JSON object where keys are column names and values are your one-se
 
     eda["outlier_analysis"] = outlier_info
 
-    update_analysis_status(analysis_id, "running", progress=70)
+    update_analysis_status(analysis_id, "running", progress=70, message="Analyzing categories and correlations...")
 
 
     categorical_cols = df.select_dtypes(include=["object", "category"]).columns.tolist()
@@ -342,7 +344,7 @@ Return ONLY a JSON object where keys are column names and values are your one-se
         "consistency_score": preprocessing_info["data_quality_score"]
     }
 
-    update_analysis_status(analysis_id, "running", progress=85)
+    update_analysis_status(analysis_id, "running", progress=85, message="Saving cleaned data and results...")
 
     
     cleaned_job_payload = {
@@ -355,6 +357,6 @@ Return ONLY a JSON object where keys are column names and values are your one-se
     
     save_analysis(analysis_id, eda)
 
-    update_analysis_status(analysis_id, "completed", progress=100)
+    update_analysis_status(analysis_id, "completed", progress=100, message="Analysis complete")
 
     return {"analysis_id": analysis_id, "eda": eda, "preprocessing": preprocessing_info}
