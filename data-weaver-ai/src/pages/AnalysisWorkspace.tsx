@@ -397,9 +397,9 @@ export default function AnalysisWorkspace() {
     });
   };
 
-  const handleChatSend = async () => {
-    if (!id || !chatInput.trim() || chatLoading) return;
-    const userMsg: ChatMessage = { role: 'user', content: chatInput.trim() };
+  const sendChatMessage = async (text: string) => {
+    if (!id || !text.trim() || chatLoading) return;
+    const userMsg: ChatMessage = { role: 'user', content: text.trim() };
     const updatedHistory = [...chatMessages, userMsg];
     setChatMessages(updatedHistory);
     setChatInput('');
@@ -414,6 +414,8 @@ export default function AnalysisWorkspace() {
       setChatLoading(false);
     }
   };
+
+  const handleChatSend = () => sendChatMessage(chatInput);
 
   const parsePlotFigure = (figure?: string) => {
     if (!figure) return { data: [], layout: {} };
@@ -1242,14 +1244,43 @@ export default function AnalysisWorkspace() {
                     </div>
                   ) : (
                     <div className="space-y-4">
-                      {chatMessages.map((msg, i) => (
+                      {chatMessages.map((msg, i) => {
+                        const cleaned = msg.content.replace(/```python\n[\s\S]*?```/g, '').trim();
+                        const optionMatches = cleaned.match(/\[(\d)\]\s+(.+)/g);
+                        const options = optionMatches?.map(m => {
+                          const match = m.match(/\[(\d)\]\s+(.+)/);
+                          return match ? { num: match[1], text: match[2] } : null;
+                        }).filter(Boolean) as { num: string; text: string }[] | undefined;
+                        const textWithoutOptions = options?.length ? cleaned.replace(/\[\d\]\s+.+/g, '').trim() : cleaned;
+                        const isLastAssistant = msg.role === 'assistant' && i === chatMessages.length - 1;
+
+                        return (
                         <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                           <div className={`max-w-[80%] rounded-lg p-3 text-sm ${
                             msg.role === 'user'
                               ? 'bg-primary text-primary-foreground'
                               : 'bg-muted'
                           }`}>
-                            <div className="whitespace-pre-line">{msg.content.replace(/```python\n[\s\S]*?```/g, '').trim()}</div>
+                            <div className="whitespace-pre-line">{textWithoutOptions}</div>
+                            {options?.length && isLastAssistant ? (
+                              <div className="mt-3 grid grid-cols-1 gap-2">
+                                {options.map((opt) => (
+                                  <button
+                                    key={opt.num}
+                                    onClick={() => sendChatMessage(opt.text)}
+                                    disabled={chatLoading}
+                                    className="text-left px-3 py-2 rounded-md border border-primary/30 bg-background hover:bg-primary/10 text-sm transition-colors"
+                                  >
+                                    <span className="font-medium text-primary mr-2">[{opt.num}]</span>
+                                    {opt.text}
+                                  </button>
+                                ))}
+                              </div>
+                            ) : options?.length ? (
+                              <div className="mt-2 text-xs text-muted-foreground/70">
+                                {options.map((opt) => <div key={opt.num}>[{opt.num}] {opt.text}</div>)}
+                              </div>
+                            ) : null}
                             {msg.code_results?.map((cr, j) => (
                               <div key={j} className="mt-3 border-t pt-3">
                                 {cr.type === 'table' && cr.columns && cr.rows && (
@@ -1287,7 +1318,8 @@ export default function AnalysisWorkspace() {
                             ))}
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                       {chatLoading && (
                         <div className="flex justify-start">
                           <div className="bg-muted rounded-lg p-3">

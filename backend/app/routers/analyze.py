@@ -216,7 +216,17 @@ Rules:
 - Keep DataFrames small (top 20-30 rows). Use .head(), .nlargest(), .nsmallest().
 - If you can answer from the stats above without code, just answer directly — don't write unnecessary code.
 - Keep answers concise. Explain what the code found in plain language after the code block.
-- You can suggest follow-up questions the user might want to pursue."""
+
+Ambiguity handling:
+- If a question is ambiguous (e.g. "top performing product" but multiple metrics exist), do NOT guess. Ask a clarifying question.
+- Provide exactly 4 options using this format:
+  [1] Option text here
+  [2] Option text here
+  [3] Option text here
+  [4] Option text here
+- Base options on the actual columns and data available — don't invent options that the data can't support.
+- After the user picks, if more clarity is needed, ask another question with 4 options. Maximum 5 clarification rounds before you must attempt an answer.
+- If the question is clear and unambiguous, skip clarification and answer directly with code or explanation."""
 
     messages = [{"role": m.role, "content": m.content} for m in request.history]
     messages.append({"role": "user", "content": request.message})

@@ -812,3 +812,34 @@
 
 ---
 
+## 29. Ambiguity Handling — Clarification Loop with Clickable Options
+
+**Date:** 2026-12-19  
+**Files Changed:**  
+- `backend/app/routers/analyze.py` (system prompt: clarification rules + option format)
+- `data-weaver-ai/src/pages/AnalysisWorkspace.tsx` (option detection, button rendering, sendChatMessage refactor)
+
+### What
+- System prompt now tells Claude: when a question is ambiguous, ask a clarifying question with exactly 4 options in `[1]...[4]` format, based on actual columns/data available.
+- Frontend detects `[1] text` patterns in Claude's response, strips them from the main text, and renders them as clickable buttons.
+- Buttons are only interactive on the latest assistant message — older messages show options as plain text to avoid re-triggering old clarifications.
+- Clicking an option sends it directly as the next message via `sendChatMessage(text)` — no state race conditions.
+- Maximum 5 clarification rounds before Claude must attempt an answer, preventing infinite loops.
+
+### Why
+- "Top performing product" could mean highest revenue, most sold, best rated, or highest margin. Guessing gives wrong answers — asking gives right answers.
+- Clickable buttons are faster than typing "option 1" — one click vs. reading + typing + possible typos.
+- Only the last message has active buttons because clicking an old clarification would break the conversation flow — the context has moved forward.
+- `sendChatMessage` refactor separates the message text from the input field — buttons send directly without touching `chatInput` state, avoiding async state bugs.
+- The 5-round cap prevents loops where Claude keeps asking without ever answering — after 5 rounds it must do its best with what it has.
+
+### How
+1. System prompt adds "Ambiguity handling" section: detect ambiguity, provide 4 options in `[N] text` format, base options on actual data columns.
+2. Frontend regex `cleaned.match(/\[(\d)\]\s+(.+)/g)` extracts options from Claude's text.
+3. `textWithoutOptions` strips option lines from display — user sees the question text above and buttons below.
+4. `isLastAssistant` check (`msg.role === 'assistant' && i === chatMessages.length - 1`) makes only the latest message's options clickable.
+5. `sendChatMessage(text)` accepts a string directly — called by both `handleChatSend()` (from input) and option buttons (from click). Clears input, adds to history, calls API.
+6. Older messages' options render as small muted text — the user can still see what was offered but can't re-click.
+
+---
+
