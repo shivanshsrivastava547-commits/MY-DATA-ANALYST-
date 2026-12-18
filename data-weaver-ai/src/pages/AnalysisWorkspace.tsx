@@ -533,6 +533,7 @@ export default function AnalysisWorkspace() {
           <Card className={`mb-8 ${
             cleaningProposal[0]?.category === 'outlier' ? 'border-orange-500/30 bg-orange-500/5'
             : cleaningProposal[0]?.category === 'type_fix' ? 'border-purple-500/30 bg-purple-500/5'
+            : cleaningProposal[0]?.category === 'category_fix' ? 'border-emerald-500/30 bg-emerald-500/5'
             : 'border-blue-500/30 bg-blue-500/5'
           }`}>
             <CardHeader>
@@ -540,10 +541,15 @@ export default function AnalysisWorkspace() {
                 {cleaningProposal[0]?.category === 'outlier' ? (
                   <AlertTriangle className="h-5 w-5 text-orange-400" />
                 ) : (
-                  <Brain className={`h-5 w-5 ${cleaningProposal[0]?.category === 'type_fix' ? 'text-purple-400' : 'text-blue-400'}`} />
+                  <Brain className={`h-5 w-5 ${
+                    cleaningProposal[0]?.category === 'type_fix' ? 'text-purple-400'
+                    : cleaningProposal[0]?.category === 'category_fix' ? 'text-emerald-400'
+                    : 'text-blue-400'
+                  }`} />
                 )}
                 {cleaningProposal[0]?.category === 'outlier' ? 'Review Outlier Treatment'
                   : cleaningProposal[0]?.category === 'type_fix' ? 'Review Column Type Fixes'
+                  : cleaningProposal[0]?.category === 'category_fix' ? 'Review Category Standardization'
                   : 'Review Cleaning Proposal'}
               </CardTitle>
               <CardDescription>
@@ -551,6 +557,8 @@ export default function AnalysisWorkspace() {
                   ? 'Claude assessed the outliers in your data. Review each recommendation — uncheck any you want to skip.'
                   : cleaningProposal[0]?.category === 'type_fix'
                   ? 'Some columns look numeric but are stored as text. Review which ones to convert — unconvertible values will become missing.'
+                  : cleaningProposal[0]?.category === 'category_fix'
+                  ? 'Claude found values that mean the same thing but are written differently. Review the merge mappings — uncheck any you disagree with.'
                   : 'Claude analyzed your data and suggests these cleaning steps. Review each one — uncheck any you want to skip.'}
               </CardDescription>
             </CardHeader>
@@ -605,10 +613,21 @@ export default function AnalysisWorkspace() {
                         {step.success_rate}% convertible{step.strip_chars ? ` (strip "${step.strip_chars}")` : ''} — {step.will_become_null} of {step.total_values} values will become missing
                       </p>
                     )}
-                    {step.samples && (
+                    {step.samples && !step.merge_groups && (
                       <p className="text-xs font-mono text-muted-foreground/60 mt-1">
                         e.g. {step.samples.slice(0, 4).join(', ')}
                       </p>
+                    )}
+                    {step.merge_groups && (
+                      <div className="mt-2 space-y-1">
+                        {Object.entries(step.merge_groups).map(([target, sources]) => (
+                          <p key={target} className="text-xs text-muted-foreground/70">
+                            <span className="font-medium text-foreground">{target}</span>
+                            {' ← '}
+                            <span className="font-mono">{(sources as string[]).join(', ')}</span>
+                          </p>
+                        ))}
+                      </div>
                     )}
                   </div>
                 </div>

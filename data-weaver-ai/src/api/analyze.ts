@@ -20,6 +20,9 @@ export interface CleaningStep {
   will_become_null?: number;
   total_values?: number;
   samples?: string[];
+  mappings?: Record<string, string>;
+  merge_groups?: Record<string, string[]>;
+  merge_count?: number;
 }
 
 export async function startAnalysis(

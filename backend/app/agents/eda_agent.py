@@ -152,6 +152,82 @@ Return ONLY a JSON object where keys are column names. No markdown."""
                 df[col] = pd.to_numeric(cleaned, errors="coerce")
         approved_steps = None
 
+    # Detect inconsistent categories
+    has_merge_steps = approved_steps is not None and any(
+        s.get("action") == "merge_categories" for s in approved_steps
+    )
+    cat_candidates = {}
+    for col in df.select_dtypes(include=["object", "category"]).columns:
+        nunique = df[col].nunique()
+        if 2 <= nunique <= 100:
+            cat_candidates[col] = [str(v) for v in df[col].dropna().unique().tolist()]
+
+    if cat_candidates and not has_merge_steps and approved_steps is None and settings.ANTHROPIC_API_KEY:
+        update_analysis_status(analysis_id, "running", progress=8, message="Checking for inconsistent category names...")
+        try:
+            cat_lines = []
+            for col, vals in cat_candidates.items():
+                cat_lines.append(f"- {col}: {len(vals)} unique values: {vals}")
+
+            cat_prompt = f"""You are a data scientist standardizing categorical columns. For each column, find values that mean the same thing but are written differently (casing, abbreviations, synonyms).
+
+{chr(10).join(cat_lines)}
+
+For each column that has inconsistencies, return a JSON object with:
+- "mappings": dict where keys are the wrong/variant values and values are the correct standard form
+- "reason": one sentence explaining what you found
+
+Only include columns that actually have inconsistencies. If a column is clean, omit it.
+Return ONLY a JSON object where keys are column names. Return empty object {{}} if nothing to merge. No markdown."""
+
+            client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+            resp = client.messages.create(
+                model=settings.ANTHROPIC_MODEL,
+                max_tokens=800,
+                temperature=0.1,
+                messages=[{"role": "user", "content": cat_prompt}],
+            )
+            raw = resp.content[0].text.strip()
+            if raw.startswith("```"):
+                raw = raw.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+            cat_decisions = json.loads(raw)
+
+            cat_proposal = []
+            for col, decision in cat_decisions.items():
+                if col not in cat_candidates:
+                    continue
+                mappings = decision.get("mappings", {})
+                if not mappings:
+                    continue
+                targets = {}
+                for wrong, correct in mappings.items():
+                    targets.setdefault(correct, []).append(wrong)
+                cat_proposal.append({
+                    "action": "merge_categories",
+                    "column": col,
+                    "mappings": mappings,
+                    "merge_groups": targets,
+                    "reason": decision.get("reason", ""),
+                    "merge_count": len(mappings),
+                    "category": "category_fix",
+                })
+
+            if cat_proposal:
+                job_data = _load_job(f"analysis_{analysis_id}") or {}
+                job_data["cleaning_proposal"] = cat_proposal
+                _save_job(f"analysis_{analysis_id}", job_data)
+                update_analysis_status(analysis_id, "cleaning_review", progress=9, message="Review category standardization before continuing...")
+                return {"status": "cleaning_review", "proposal": cat_proposal}
+        except Exception as e:
+            print(f"Category fix detection failed: {e}")
+
+    # Execute approved category merges
+    if has_merge_steps and approved_steps is not None:
+        for step in approved_steps:
+            if step.get("action") == "merge_categories" and step.get("column") in df.columns:
+                df[step["column"]] = df[step["column"]].replace(step.get("mappings", {}))
+        approved_steps = None
+
     original_rows = len(df)
     original_duplicates = int(df.duplicated().sum())
     original_missing = int(df.isnull().sum().sum())

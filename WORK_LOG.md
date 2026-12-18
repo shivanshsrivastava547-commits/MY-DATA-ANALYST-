@@ -683,3 +683,35 @@
 
 ---
 
+## 25. Inconsistent Categories — Claude Finds Duplicates, User Approves Merges
+
+**Date:** 2026-12-19  
+**Files Changed:**  
+- `backend/app/agents/eda_agent.py` (category detection, Claude merge prompt, merge executor)
+- `data-weaver-ai/src/api/analyze.ts` (merge fields in CleaningStep)
+- `data-weaver-ai/src/pages/AnalysisWorkspace.tsx` (emerald card styling + merge group display)
+
+### What
+- For each categorical column with 2-100 unique values, sends the unique values list to Claude to detect inconsistencies (casing, abbreviations, synonyms like "USA"/"us"/"United States").
+- Claude returns merge mappings per column — variant values mapped to the correct standard form.
+- Proposal pauses for user approval with emerald-green card, showing each merge group: "USA ← us, U.S., United States".
+- After approval, `df[col].replace(mappings)` standardizes all values in one Pandas call.
+- Runs after type fixing, before cleaning — so cleaning sees the correct (reduced) unique counts.
+
+### Why
+- Inconsistent categories break groupby, value_counts, and charts — "USA" and "us" show as separate bars when they should be one. The user gets misleading analysis.
+- The 2-100 unique range filters out non-categorical columns (IDs, emails, free text) — sending 5000 unique values to Claude wastes tokens and doesn't help.
+- Claude is essential here — no regex or rule can know that "US", "USA", "U.S.", and "United States" are the same. This is judgment, not pattern matching.
+- Running before cleaning means Claude's cleaning prompt sees the real unique count (30, not 50) — this affects decisions like "too many categories, consider dropping."
+- `merge_groups` (reversed mapping) gives the user a natural view: "USA ← us, U.S., United States" instead of a flat mapping dict.
+
+### How
+1. Python collects unique values per categorical column with 2-100 uniques — no computation, just `df[col].unique()`.
+2. Claude prompt sends one line per column: name + count + full unique list. Compact — 5 columns with 20 values each is ~10 lines.
+3. Claude returns a JSON object per column with `mappings` (wrong → correct) and `reason`. Only columns with actual inconsistencies are included.
+4. Proposal builds `merge_groups` by reversing the mappings dict — groups variants under their standard form for display.
+5. Executor uses `df[col].replace(mappings)` — one Pandas call, handles all substitutions. After execution, `approved_steps = None` so cleaning starts fresh.
+6. Frontend checks `category === 'category_fix'` for emerald border + icon color. Merge groups render as "Target ← variant1, variant2" lines per column.
+
+---
+
