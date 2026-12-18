@@ -9,10 +9,12 @@ app = FastAPI(title="DataViz AI API", version="1.0.0")
 
 init_db()
 
+from app.core.config import settings
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
+    allow_origins=[settings.FRONTEND_URL],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )

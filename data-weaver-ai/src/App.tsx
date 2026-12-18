@@ -59,11 +59,11 @@ function AppRoutes() {
     <Routes>
       <Route path="/" element={<Index />} />
       <Route path="/auth" element={<AuthRoute><Auth /></AuthRoute>} />
-      <Route path="/dashboard" element={<Dashboard />} />
-      <Route path="/analyses" element={<Analyses />} />
-      <Route path="/upload" element={<Upload />} />
-      <Route path="/analysis/:id" element={<AnalysisWorkspace />} />
-      <Route path="/profile" element={<Profile />} />
+      <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+      <Route path="/analyses" element={<ProtectedRoute><Analyses /></ProtectedRoute>} />
+      <Route path="/upload" element={<ProtectedRoute><Upload /></ProtectedRoute>} />
+      <Route path="/analysis/:id" element={<ProtectedRoute><AnalysisWorkspace /></ProtectedRoute>} />
+      <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   );
