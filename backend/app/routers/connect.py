@@ -4,11 +4,39 @@ from sqlalchemy import create_engine, inspect
 from sqlalchemy.exc import SQLAlchemyError
 import pandas as pd
 import numpy as np
+import re
 import uuid
 from datetime import date, datetime, time
 from decimal import Decimal
+from app.core.config import settings
 
 router = APIRouter()
+
+ALLOWED_PROTOCOLS = {
+    "postgresql": ["postgresql://", "postgresql+psycopg2://"],
+    "mysql": ["mysql://", "mysql+pymysql://"],
+    "sqlite": ["sqlite:///"],
+}
+
+PRIVATE_IP_PATTERN = re.compile(
+    r"@(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|0\.0\.0\.0)"
+)
+
+
+def validate_connection_string(conn_str: str, db_type: str):
+    db_type = db_type.lower()
+    if db_type not in ALLOWED_PROTOCOLS:
+        raise HTTPException(status_code=400, detail=f"Unsupported database type: {db_type}. Allowed: {', '.join(ALLOWED_PROTOCOLS)}")
+
+    if not any(conn_str.startswith(proto) for proto in ALLOWED_PROTOCOLS[db_type]):
+        raise HTTPException(status_code=400, detail=f"Connection string must start with {' or '.join(ALLOWED_PROTOCOLS[db_type])}")
+
+    if db_type == "sqlite" and (".." in conn_str or conn_str.startswith("sqlite:////") or "/etc/" in conn_str or "/proc/" in conn_str):
+        raise HTTPException(status_code=400, detail="Invalid SQLite path")
+
+    if db_type != "sqlite" and settings.ENVIRONMENT != "development":
+        if PRIVATE_IP_PATTERN.search(conn_str):
+            raise HTTPException(status_code=400, detail="Connections to private/internal networks are not allowed")
 
 
 class ConnectRequest(BaseModel):
@@ -23,6 +51,7 @@ def connect_database(request: ConnectRequest):
 
     try:
         conn_str = request.connection_string.strip()
+        validate_connection_string(conn_str, request.db_type)
 
         if request.db_type:
             db_type = request.db_type.lower()
@@ -36,14 +65,13 @@ def connect_database(request: ConnectRequest):
 
                 pass
 
-        engine = create_engine(conn_str, pool_pre_ping=True)
+        engine = create_engine(conn_str, pool_pre_ping=True, connect_args={"connect_timeout": 10})
         with engine.connect() as conn:
             inspector = inspect(conn)
             tables = inspector.get_table_names()
 
         return {
             "db_type": request.db_type,
-            "connection_string": conn_str,
             "tables": tables,
             "message": "Connection successful",
         }
@@ -73,6 +101,7 @@ def load_table(request: LoadTableRequest):
 
     
     conn_str = request.connection_string.strip()
+    validate_connection_string(conn_str, request.db_type)
     db_type = (request.db_type or "").lower()
     if db_type.startswith("postgres"):
         if "+" not in conn_str and conn_str.startswith("postgresql://"):
@@ -83,7 +112,7 @@ def load_table(request: LoadTableRequest):
 
     try:
         print(f"[load-table] Connecting with: {db_type}")
-        engine = create_engine(conn_str, pool_pre_ping=True)
+        engine = create_engine(conn_str, pool_pre_ping=True, connect_args={"connect_timeout": 10})
         with engine.connect() as conn: 
            
             from sqlalchemy import MetaData, Table, select
@@ -104,6 +133,9 @@ def load_table(request: LoadTableRequest):
         if df.empty:
             raise HTTPException(status_code=400, detail="Selected table returned no rows")
 
+        if len(df.columns) > 200:
+            raise HTTPException(status_code=400, detail=f"Table has too many columns ({len(df.columns)}). Maximum is 200")
+
      
         def _to_jsonable(v):
             if isinstance(v, (pd.Timestamp, datetime, date, time)):
@@ -118,7 +150,7 @@ def load_table(request: LoadTableRequest):
                     return str(v)
             return v
 
-        df = df.applymap(_to_jsonable)
+        df = df.map(_to_jsonable)
         df = df.replace([np.inf, -np.inf], np.nan)
         df = df.astype(object).where(pd.notnull(df), None)
 
@@ -131,7 +163,6 @@ def load_table(request: LoadTableRequest):
             "table": request.table,
             "schema": request.table_schema,
             "db_type": request.db_type,
-            "connection_string": conn_str,
             "filename": f"{request.table}.csv",
             "data": df.to_dict(orient="list"),
         }

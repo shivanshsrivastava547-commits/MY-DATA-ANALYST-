@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: Optional[str] = None
 
     # File Configuration
+    MAX_UPLOAD_SIZE_MB: int = 50
     JOBS_DATA_DIR: str = "./jobs_data"
     REDIS_URL: str = "redis://localhost:6379"
     UPLOAD_DIR: str = "./uploads"

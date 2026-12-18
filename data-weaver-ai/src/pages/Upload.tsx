@@ -68,7 +68,17 @@ export default function UploadPage() {
     }
   };
 
+  const MAX_FILE_SIZE_MB = 50;
+
   const isValidFile = (file: File) => {
+    if (file.size > MAX_FILE_SIZE_MB * 1024 * 1024) {
+      toast({
+        title: 'File too large',
+        description: `Maximum file size is ${MAX_FILE_SIZE_MB} MB. Your file is ${(file.size / 1024 / 1024).toFixed(1)} MB.`,
+        variant: 'destructive',
+      });
+      return false;
+    }
     const validTypes = [
       'text/csv',
       'application/vnd.ms-excel',

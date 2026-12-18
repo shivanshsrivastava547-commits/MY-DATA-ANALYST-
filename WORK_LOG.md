@@ -124,3 +124,222 @@
 
 ---
 
+## 5. Add Source Metadata to File Processor (Phase 1: Understand the Source)
+
+**Date:** 2026-12-18  
+**File Changed:** `backend/app/agents/file_processor.py`
+
+### What
+- Added 3 metadata fields to the saved job data: `file_size` (in bytes), `uploaded_at` (UTC timestamp), and `source` ("file").
+- Added `from datetime import datetime` import.
+
+### Why
+- The file processor previously saved only `filename`, raw `data`, `columns`, and `rows` — no record of when the file was uploaded or how big it was.
+- File size and upload timestamp are useful for tracking and display (e.g., showing "uploaded 2 hours ago" or "2.3 MB dataset" in the UI).
+- The `source` field distinguishes file uploads from database connections — the database connector in `connect.py` already saves `"source": "database"`, but file uploads had no equivalent.
+- **Important context:** During investigation, we found that the EDA agent (`eda_agent.py`) already computes extensive metadata — column types, missing values, data quality scores, preprocessing stats, etc. So the "understand the source" step was mostly already done. The only gap was these 3 basic file-level properties that the EDA agent doesn't have access to (it works on the DataFrame, not the original file).
+- This keeps things consistent — both data sources (file and database) now save source metadata in the same pattern.
+
+### How
+1. Investigated the full data flow: `file_processor.py` → `eda_agent.py` → `chart_agent` → `insight_agent`.
+2. Found that `eda_agent.py` already computes: row/column count, dtypes, missing values, preprocessing stats, data quality scores — no need to duplicate this.
+3. Identified the 3 properties only available at upload time: file size (`len(content)`), upload timestamp (`datetime.utcnow()`), and source type.
+4. Added them to the existing `save_job_data()` call — no new functions, no new endpoints.
+5. Zero extra computation — `len(content)` and `datetime.utcnow()` are instant operations.
+6. The database connector (`connect.py` line 128-133) already saves `"source": "database"` — now file uploads are consistent with that pattern.
+
+---
+
+## 6. Add File Size Limit (50 MB) — Prevent Server Crash from Large Uploads
+
+**Date:** 2026-12-18  
+**Files Changed:**
+- `backend/app/core/config.py` (new setting)
+- `backend/app/routers/upload.py` (backend size check)
+- `data-weaver-ai/src/pages/Upload.tsx` (frontend size check)
+
+### What
+- Added `MAX_UPLOAD_SIZE_MB: int = 50` setting to `config.py` — configurable via `.env`.
+- Added backend check in `upload.py` — after reading the file, if `len(content)` exceeds the limit, returns HTTP 413 ("File too large") with a clear message.
+- Added frontend check in `Upload.tsx` — when user selects a file, if `file.size` exceeds 50 MB, shows a toast error immediately without uploading.
+
+### Why
+- The upload endpoint (`upload.py` line 14) reads the **entire file into RAM** with `await file.read()`. Then `file_processor.py` loads it into a pandas DataFrame, roughly **doubling** the memory usage.
+- A 200 MB file = ~400-600 MB RAM from one upload. Cheap production hosting (Render free, Heroku, Railway) gives 512 MB total. **One large upload crashes the server for everyone.**
+- In development this never happens because you test with small files. In production, users will try uploading anything.
+- 50 MB is generous — a 50 MB CSV holds roughly 500,000-1,000,000 rows, more than enough for analysis.
+- The frontend check gives **instant feedback** — user sees "too large" immediately instead of waiting for a long upload that will fail anyway.
+- The backend check is the **real security guard** — someone could bypass the frontend (Postman, curl, modified app) and send a huge file directly.
+
+### How
+1. Added `MAX_UPLOAD_SIZE_MB: int = 50` to `Settings` class in `config.py` — uses pydantic-settings, so it's overridable via `MAX_UPLOAD_SIZE_MB=100` in `.env`.
+2. In `upload.py`, imported `settings` and added a check after `file.read()`: compares `len(content)` against `settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024`. Returns HTTP 413 if exceeded.
+3. Why check after `read()` not before? `UploadFile.size` from FastAPI isn't always reliable (depends on client sending `Content-Length`). `len(content)` is guaranteed accurate.
+4. In `Upload.tsx`, added `MAX_FILE_SIZE_MB = 50` constant and a size check inside `isValidFile()` — runs before the type check, shows a descriptive toast with the actual file size.
+5. Both limits are set to 50 MB — frontend for UX, backend for security. Neither trusts the other.
+6. No existing functionality is affected — any file under 50 MB works exactly as before.
+
+---
+
+## 7. Handle Malformed CSV Files — Encoding & Delimiter Detection
+
+**Date:** 2026-12-18  
+**File Changed:** `backend/app/agents/file_processor.py`
+
+### What
+- CSV parsing now auto-detects the delimiter (comma, semicolon, tab, etc.) using `sep=None, engine="python"`.
+- Added encoding fallback: tries UTF-8 first, retries with `latin-1` if it fails.
+- Added empty file check: if the DataFrame has 0 rows or 0 columns, fails early with a clear error.
+
+### Why
+- The original `pd.read_csv(io.BytesIO(content))` assumed every CSV is UTF-8 and comma-delimited. In production, users upload files from different tools and countries.
+- European CSVs commonly use semicolons (`;`) as delimiters and `latin-1` or `cp1252` encoding — both would crash or produce garbage data.
+- An empty file would create an empty DataFrame that silently passes through, then crashes the EDA agent later with a confusing error.
+- These are the most common CSV parsing failures in real-world data work.
+
+### How
+1. Changed `pd.read_csv()` to use `sep=None, engine="python"` — pandas' built-in CSV sniffer reads the first few lines and auto-detects the delimiter. Zero extra code, uses pandas' own capability.
+2. Wrapped in try/except for `UnicodeDecodeError` — if UTF-8 fails, retries with `latin-1` encoding which accepts any byte sequence (never crashes).
+3. Added `if df.empty or len(df.columns) == 0` check after parsing — fails fast with a clear message instead of letting bad data flow downstream.
+4. Excel parsing (`read_excel`) left unchanged — Excel files carry their own encoding and structure, so this issue doesn't apply.
+5. No new dependencies, no new files — just smarter use of pandas' existing parameters.
+6. Files that worked before still work — `sep=None` correctly detects commas too, and UTF-8 is tried first.
+
+---
+
+## 8. SKIPPED — Concurrent File I/O Race (`job_manager_file.py`)
+
+**Date:** 2026-12-18  
+**Decision:** Skip — not a real problem in current architecture.
+
+### Why Skipped
+- Each job and analysis gets a **unique UUID** — two users never write to the same file.
+- `_save_job()` already uses **atomic writes** (`os.replace()` from a `.tmp` file) — the safest file-write pattern.
+- EDA → charts → insights run **sequentially**, not in parallel — two operations never modify the same analysis file at the same time.
+- Adding file locking would add complexity (lock management, deadlock risk) for a problem that doesn't actually occur in the current flow.
+- If the app moves to a database later, this becomes irrelevant anyway.
+
+---
+
+## 9. Validate Database Connection Strings — Prevent SSRF & File Access Attacks
+
+**Date:** 2026-12-18  
+**File Changed:** `backend/app/routers/connect.py`
+
+### What
+- Added `validate_connection_string()` function that checks every connection string before it reaches `create_engine()`.
+- Validates: allowed db_type (`postgresql`, `mysql`, `sqlite` only), protocol must match db_type, blocks dangerous SQLite paths (`..`, `/etc/`, `/proc/`), blocks private/internal IPs in production.
+- Applied to both `connect_database` and `load_table` endpoints.
+- Private IP blocking is relaxed in `development` environment (so `localhost` still works for local dev).
+
+### Why
+- The backend was passing user-provided connection strings **directly** to SQLAlchemy's `create_engine()` with zero validation.
+- `sqlite:///etc/passwd` or `sqlite:///proc/self/environ` could read system files or leak environment variables (including API keys).
+- A connection string pointing to internal IPs (`10.x.x.x`, `192.168.x.x`, `172.16-31.x.x`, `localhost`) could scan internal infrastructure — this is called SSRF (Server Side Request Forgery), a top OWASP vulnerability.
+- Someone could send an unsupported database dialect that triggers unexpected SQLAlchemy behavior.
+- This was rated **High severity** because it's exploitable by any authenticated user with just one API call.
+
+### How
+1. Created `ALLOWED_PROTOCOLS` dict mapping each db_type to its valid URL prefixes — rejects anything else immediately.
+2. Created `PRIVATE_IP_PATTERN` regex matching `localhost`, `127.x.x.x`, `10.x.x.x`, `192.168.x.x`, `172.16-31.x.x`, `0.0.0.0`.
+3. `validate_connection_string()` runs 4 checks: db_type allowed → protocol matches → SQLite path safe → no private IPs in production.
+4. Private IP check is skipped when `settings.ENVIRONMENT == "development"` — local dev needs `localhost` connections.
+5. Called `validate_connection_string()` in both `connect_database` and `load_table` before any `create_engine()` call.
+6. Validation runs before any connection is attempted — rejects bad input instantly, doesn't waste time trying to connect.
+
+---
+
+## 10. Add Column Limit on Database Tables (Max 200)
+
+**Date:** 2026-12-18  
+**File Changed:** `backend/app/routers/connect.py`
+
+### What
+- Added a check after loading table data: if the table has more than 200 columns, reject with a clear error message.
+
+### Why
+- The `load_table` endpoint had a row limit (10,000) but no column limit.
+- A table with 500 columns of long text could produce a gigabyte DataFrame from just 10,000 rows — enough to crash the server.
+- 200 columns is generous — most real analytics datasets have 10-50 columns. Tables with 200+ columns are extremely rare.
+- Low real-world risk, but the fix is 2 lines and costs nothing.
+
+### How
+1. Added `if len(df.columns) > 200` check right after the existing `df.empty` check in `load_table`.
+2. Returns HTTP 400 with the actual column count in the error message so the user knows why it failed.
+3. Check runs after the data is loaded but before the expensive JSON conversion — saves wasted processing.
+4. Only applies to database connections — file uploads are already bounded by the 50 MB file size limit.
+5. No config setting for this — 200 is a safe hard limit that covers all reasonable use cases.
+6. One `if` statement, zero risk of breaking existing functionality.
+
+---
+
+## 11. Replace Deprecated `applymap` with `map`
+
+**Date:** 2026-12-18  
+**File Changed:** `backend/app/routers/connect.py`
+
+### What
+- Changed `df.applymap(_to_jsonable)` to `df.map(_to_jsonable)`.
+
+### Why
+- `applymap` was deprecated in pandas 2.1 and renamed to `map`. It currently works but throws a `FutureWarning`. In the next major pandas release, it will be **removed entirely** — breaking the database connection feature.
+- `map` is the official 1:1 replacement — same behavior, no deprecation warning, future-proof.
+- Speed optimization was considered but skipped: with the 10,000 row limit, even the current approach runs in under a second. Rewriting for speed would add 15+ lines to save milliseconds — not worth the complexity.
+
+### How
+1. Changed one word: `applymap` → `map`. Identical behavior, no deprecation.
+2. No other changes needed — `_to_jsonable` function and surrounding code remain the same.
+3. This is a forward-compatibility fix — prevents a guaranteed future breakage when pandas drops `applymap`.
+
+---
+
+## 12. Stop Saving Database Passwords to Disk
+
+**Date:** 2026-12-18  
+**File Changed:** `backend/app/routers/connect.py`
+
+### What
+- Removed `"connection_string": conn_str` from the saved job payload in `load_table` — passwords no longer written to disk.
+- Removed `"connection_string": conn_str` from the `connect_database` API response — passwords no longer sent back to the browser.
+
+### Why
+- The full connection string (e.g., `postgresql://admin:MySecretPass123@host/db`) was saved to a JSON file in `jobs_data/` as **plain text**. Anyone with server file access could read every user's database credentials.
+- The same connection string was also returned in the API response from `connect_database` — sending the password back to the browser unnecessarily.
+- Confirmed by searching the entire codebase: `connection_string` is **never read back** from saved job data. No agent, no endpoint, no frontend code ever uses it after save. It was stored for no reason.
+- The useful metadata (`db_type`, `table`, `schema`) is kept — only the credential-containing string is removed.
+- This was rated **High severity** because credential leaks are one of the most damaging security issues.
+
+### How
+1. Grepped the entire backend `agents/` directory for `connection_string` — zero matches. No agent reads it.
+2. Grepped the frontend `src/` — only sends it in requests, never reads it from responses.
+3. Removed the `"connection_string": conn_str` line from the `load_table` payload (was line 167).
+4. Removed the `"connection_string": conn_str` line from the `connect_database` return value (was line 75).
+5. Two lines removed, zero functionality lost — the data was write-only.
+6. Existing job files in `jobs_data/` that already contain connection strings are not affected — they'll stay until manually cleaned or overwritten.
+
+---
+
+## 13. Add Connection Timeout (10 seconds) on Database Connections
+
+**Date:** 2026-12-18  
+**File Changed:** `backend/app/routers/connect.py`
+
+### What
+- Added `connect_args={"connect_timeout": 10}` to both `create_engine()` calls in `connect_database` and `load_table`.
+
+### Why
+- Both `create_engine()` calls had no timeout. If a user enters a connection string to a database that is down, unreachable, or slow, the server thread hangs **indefinitely**.
+- With a few such requests, all server threads get stuck and the app stops responding to everyone — even users doing file uploads or viewing analyses.
+- This is a denial-of-service risk: an attacker (or just an unlucky user with a bad connection string) can freeze the whole app.
+- 10 seconds is generous — a healthy database responds in under 1 second. Anything beyond 10 seconds is almost certainly unreachable.
+
+### How
+1. Added `connect_args={"connect_timeout": 10}` to both `create_engine()` calls (in `connect_database` and `load_table`).
+2. `connect_timeout` is supported by both `psycopg2` (PostgreSQL) and `pymysql` (MySQL) — the two network database drivers the app uses.
+3. SQLite doesn't use network connections so the timeout parameter is harmless — it's passed but ignored.
+4. After 10 seconds, the connection attempt fails with a `SQLAlchemyError`, which is already caught by the existing try/except blocks and returns a proper error to the user.
+5. One parameter added to 2 existing lines — no new code paths, no new error handling needed.
+6. Cannot break existing functionality — if a database was reachable before, it still responds well within 10 seconds.
+
+---
+
