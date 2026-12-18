@@ -6,7 +6,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { backend } from '@/api/backend';
-import { getUserId } from '@/lib/sessionUtils';
 import { useAuth } from '@/hooks/useAuth';
 
 interface Analysis {
@@ -26,10 +25,7 @@ export default function ProfilePage() {
   useEffect(() => {
     const fetchProfileData = async () => {
       try {
-        const userId = getUserId(user?.id, user?.email ?? null);
-        const res = await backend.get('/status/analyses?limit=200', {
-          params: { user_id: userId },
-        });
+        const res = await backend.get('/status/analyses?limit=200');
 
         const list = Array.isArray(res.data?.analyses) ? res.data.analyses : [];
         setAnalyses(list);
@@ -41,7 +37,7 @@ export default function ProfilePage() {
     };
 
     fetchProfileData();
-  }, [user?.id, user?.email]);
+  }, []);
 
   const sortedAnalyses = useMemo(() => {
     return [...analyses].sort((a, b) => {

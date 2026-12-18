@@ -1,7 +1,8 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from app.agents.eda_agent import run_eda
 from app.core.job_manager_file import get_job_data, create_analysis, get_analysis
+from app.core.security import get_current_user, TokenData
 import uuid
 
 router = APIRouter()
@@ -35,10 +36,13 @@ async def analyze_data(request: AnalyzeRequest):
 
 
 @router.get("/{analysis_id}")
-def get_analysis_results(analysis_id: str):
+def get_analysis_results(analysis_id: str, token_data: TokenData = Depends(get_current_user)):
     analysis = get_analysis(analysis_id)
     if not analysis or "eda" not in analysis:
         raise HTTPException(status_code=404, detail="Analysis not available yet")
+
+    if analysis.get("user_id") != f"auth_{token_data.user_id}":
+        raise HTTPException(status_code=403, detail="Access denied")
 
     return {
         "analysis_id": analysis_id,

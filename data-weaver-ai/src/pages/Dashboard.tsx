@@ -15,7 +15,6 @@ import { Badge } from '@/components/ui/badge';
 import { Navbar } from '@/components/layout/Navbar';
 import { useAuth } from '@/hooks/useAuth';
 import { backend } from '@/api/backend';
-import { getUserId } from '@/lib/sessionUtils';
 
 interface Analysis {
   id: string;
@@ -28,29 +27,18 @@ interface Analysis {
   updated_at: string;
 }
 
-interface Dashboard {
-  id: string;
-  name: string;
-  description: string | null;
-  created_at: string;
-}
-
 export default function DashboardPage() {
   const { user } = useAuth();
   const [analyses, setAnalyses] = useState<Analysis[]>([]);
-  const [dashboards, setDashboards] = useState<Dashboard[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     fetchData();
-  }, [user?.id, user?.email]);
+  }, []);
 
   const fetchData = async () => {
     try {
-      const userId = getUserId(user?.id, user?.email ?? null);
-      const res = await backend.get('/status/analyses?limit=100', {
-        params: { user_id: userId }
-      });
+      const res = await backend.get('/status/analyses?limit=100');
       if (res.data?.analyses) {
         setAnalyses(res.data.analyses);
       }
@@ -86,12 +74,6 @@ export default function DashboardPage() {
       gradient: 'from-primary to-secondary',
     },
     {
-      label: 'Dashboards',
-      value: dashboards.length,
-      icon: LayoutDashboard,
-      gradient: 'from-secondary to-accent',
-    },
-    {
       label: 'Completed',
       value: analyses.filter(a => a.status === 'completed').length,
       icon: TrendingUp,
@@ -120,7 +102,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Stats */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
           {stats.map((stat) => (
             <Card key={stat.label} className="relative overflow-hidden">
               <CardContent className="p-6">
@@ -138,7 +120,7 @@ export default function DashboardPage() {
           ))}
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <div className="grid grid-cols-1 gap-8">
           {/* Recent Analyses */}
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
@@ -195,59 +177,6 @@ export default function DashboardPage() {
             </CardContent>
           </Card>
 
-          {/* Recent Dashboards */}
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <div>
-                <CardTitle>Recent Dashboards</CardTitle>
-                <CardDescription>Your saved dashboard configurations</CardDescription>
-              </div>
-              <Link to="/dashboards">
-                <Button variant="ghost" size="sm">
-                  View All <ArrowRight className="ml-1 h-4 w-4" />
-                </Button>
-              </Link>
-            </CardHeader>
-            <CardContent>
-              {loading ? (
-                <div className="space-y-4">
-                  {[1, 2, 3].map((i) => (
-                    <div key={i} className="h-16 bg-muted animate-pulse rounded-lg" />
-                  ))}
-                </div>
-              ) : dashboards.length === 0 ? (
-                <div className="text-center py-8">
-                  <LayoutDashboard className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
-                  <p className="text-muted-foreground mb-4">No dashboards yet</p>
-                  <p className="text-sm text-muted-foreground">
-                    Complete an analysis to generate dashboards
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {dashboards.map((dashboard) => (
-                    <Link key={dashboard.id} to={`/dashboard/${dashboard.id}`}>
-                      <div className="flex items-center justify-between p-4 rounded-lg border border-border/50 hover:border-primary/50 hover:bg-muted/30 transition-all">
-                        <div className="flex items-center gap-4">
-                          <div className="flex h-10 w-10 items-center justify-center rounded-lg gradient-secondary text-primary-foreground">
-                            <LayoutDashboard className="h-5 w-5" />
-                          </div>
-                          <div>
-                            <p className="font-medium">{dashboard.name}</p>
-                            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                              <Clock className="h-3 w-3" />
-                              {formatDate(dashboard.created_at)}
-                            </div>
-                          </div>
-                        </div>
-                        <ArrowRight className="h-4 w-4 text-muted-foreground" />
-                      </div>
-                    </Link>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
         </div>
 
         {/* Quick Actions */}
