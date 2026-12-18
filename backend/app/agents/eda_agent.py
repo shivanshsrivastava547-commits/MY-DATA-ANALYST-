@@ -152,6 +152,94 @@ Return ONLY a JSON object where keys are column names. No markdown."""
                 df[col] = pd.to_numeric(cleaned, errors="coerce")
         approved_steps = None
 
+    # Detect date columns stored as text
+    has_date_steps = approved_steps is not None and any(
+        s.get("action") in ("convert_datetime", "keep_as_text") for s in approved_steps
+    )
+    date_candidates = {}
+    for col in df.select_dtypes(include=["object", "string"]).columns:
+        sample = df[col].dropna().head(20)
+        if len(sample) == 0:
+            continue
+        try:
+            parsed = pd.to_datetime(sample, format="mixed", dayfirst=False)
+            success_rate = round(parsed.notna().mean() * 100, 1)
+            if success_rate >= 60:
+                date_candidates[col] = {
+                    "success_rate": success_rate,
+                    "samples": [str(v) for v in sample.head(5).tolist()],
+                    "total_non_null": int(df[col].notna().sum()),
+                }
+        except Exception:
+            pass
+
+    if date_candidates and not has_date_steps and approved_steps is None and settings.ANTHROPIC_API_KEY:
+        update_analysis_status(analysis_id, "running", progress=8, message="Checking for date columns stored as text...")
+        try:
+            dt_lines = []
+            for col, info in date_candidates.items():
+                dt_lines.append(f"- {col}: samples {info['samples']}, {info['success_rate']}% parseable as dates")
+
+            dt_prompt = f"""You are a data scientist reviewing columns that may contain dates stored as text. For each column, decide if conversion is safe.
+
+{chr(10).join(dt_lines)}
+
+For each column return a JSON object with:
+- "action": "convert_datetime" (safe to convert) or "keep_as_text" (not actually dates)
+- "dayfirst": true if dates appear to be day/month/year format, false if month/day/year or ISO
+- "reason": one sentence why
+
+Return ONLY a JSON object where keys are column names. No markdown."""
+
+            client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+            resp = client.messages.create(
+                model=settings.ANTHROPIC_MODEL,
+                max_tokens=500,
+                temperature=0.1,
+                messages=[{"role": "user", "content": dt_prompt}],
+            )
+            raw = resp.content[0].text.strip()
+            if raw.startswith("```"):
+                raw = raw.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+            dt_decisions = json.loads(raw)
+
+            dt_proposal = []
+            for col, decision in dt_decisions.items():
+                if col not in date_candidates:
+                    continue
+                action = decision.get("action", "keep_as_text")
+                info = date_candidates[col]
+                fail_count = int(info["total_non_null"] * (1 - info["success_rate"] / 100))
+                dt_proposal.append({
+                    "action": action,
+                    "column": col,
+                    "dayfirst": decision.get("dayfirst", False),
+                    "reason": decision.get("reason", ""),
+                    "success_rate": info["success_rate"],
+                    "will_become_null": fail_count,
+                    "total_values": info["total_non_null"],
+                    "samples": info["samples"],
+                    "category": "date_fix",
+                })
+
+            actionable = [s for s in dt_proposal if s["action"] == "convert_datetime"]
+            if actionable:
+                job_data = _load_job(f"analysis_{analysis_id}") or {}
+                job_data["cleaning_proposal"] = dt_proposal
+                _save_job(f"analysis_{analysis_id}", job_data)
+                update_analysis_status(analysis_id, "cleaning_review", progress=8, message="Review date column conversions before continuing...")
+                return {"status": "cleaning_review", "proposal": dt_proposal}
+        except Exception as e:
+            print(f"Date detection failed: {e}")
+
+    # Execute approved date conversions
+    if has_date_steps and approved_steps is not None:
+        for step in approved_steps:
+            if step.get("action") == "convert_datetime" and step.get("column") in df.columns:
+                dayfirst = step.get("dayfirst", False)
+                df[step["column"]] = pd.to_datetime(df[step["column"]], format="mixed", dayfirst=dayfirst, errors="coerce")
+        approved_steps = None
+
     # Detect inconsistent categories
     has_merge_steps = approved_steps is not None and any(
         s.get("action") == "merge_categories" for s in approved_steps

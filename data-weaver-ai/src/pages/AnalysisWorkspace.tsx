@@ -534,6 +534,7 @@ export default function AnalysisWorkspace() {
             cleaningProposal[0]?.category === 'outlier' ? 'border-orange-500/30 bg-orange-500/5'
             : cleaningProposal[0]?.category === 'type_fix' ? 'border-purple-500/30 bg-purple-500/5'
             : cleaningProposal[0]?.category === 'category_fix' ? 'border-emerald-500/30 bg-emerald-500/5'
+            : cleaningProposal[0]?.category === 'date_fix' ? 'border-cyan-500/30 bg-cyan-500/5'
             : 'border-blue-500/30 bg-blue-500/5'
           }`}>
             <CardHeader>
@@ -544,12 +545,14 @@ export default function AnalysisWorkspace() {
                   <Brain className={`h-5 w-5 ${
                     cleaningProposal[0]?.category === 'type_fix' ? 'text-purple-400'
                     : cleaningProposal[0]?.category === 'category_fix' ? 'text-emerald-400'
+                    : cleaningProposal[0]?.category === 'date_fix' ? 'text-cyan-400'
                     : 'text-blue-400'
                   }`} />
                 )}
                 {cleaningProposal[0]?.category === 'outlier' ? 'Review Outlier Treatment'
                   : cleaningProposal[0]?.category === 'type_fix' ? 'Review Column Type Fixes'
                   : cleaningProposal[0]?.category === 'category_fix' ? 'Review Category Standardization'
+                  : cleaningProposal[0]?.category === 'date_fix' ? 'Review Date Column Conversions'
                   : 'Review Cleaning Proposal'}
               </CardTitle>
               <CardDescription>
@@ -559,6 +562,8 @@ export default function AnalysisWorkspace() {
                   ? 'Some columns look numeric but are stored as text. Review which ones to convert — unconvertible values will become missing.'
                   : cleaningProposal[0]?.category === 'category_fix'
                   ? 'Claude found values that mean the same thing but are written differently. Review the merge mappings — uncheck any you disagree with.'
+                  : cleaningProposal[0]?.category === 'date_fix'
+                  ? 'Some columns contain dates stored as text. Review which ones to convert — unparseable values will become missing.'
                   : 'Claude analyzed your data and suggests these cleaning steps. Review each one — uncheck any you want to skip.'}
               </CardDescription>
             </CardHeader>

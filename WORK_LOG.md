@@ -715,3 +715,35 @@
 
 ---
 
+## 26. Date Parsing — Detect and Convert Date Columns
+
+**Date:** 2026-12-19  
+**Files Changed:**  
+- `backend/app/agents/eda_agent.py` (date detection, Claude prompt, conversion executor)
+- `data-weaver-ai/src/api/analyze.ts` (dayfirst field in CleaningStep)
+- `data-weaver-ai/src/pages/AnalysisWorkspace.tsx` (cyan card styling for date_fix)
+
+### What
+- For each text column, Python tries `pd.to_datetime(sample, format="mixed")` on 20 values. If >= 60% parse as dates, it's a candidate.
+- Claude reviews the candidates and decides: `convert_datetime` (safe) or `keep_as_text` (not actually dates). Also decides `dayfirst` to resolve ambiguity (01/02/2024 = Jan 2 or Feb 1?).
+- Proposal pauses for user approval with cyan card, reusing the existing success_rate / samples display.
+- After approval, `pd.to_datetime(df[col], format="mixed", dayfirst=dayfirst, errors="coerce")` converts the column. Unparseable values become NaT.
+- Runs after type fixing but before category detection — so date columns become datetime and are excluded from category merging checks.
+
+### Why
+- Date columns stored as text are invisible to time-based analysis — no trends, no "by month" charts, no seasonal patterns. Converting them unlocks temporal analysis.
+- The 60% threshold catches date columns with some missing/invalid values while ignoring columns that coincidentally have a few date-like strings.
+- Claude resolves the day/month ambiguity that `pd.to_datetime` can't — if samples show `15/01/2024` (day > 12), Claude knows it's dayfirst. If all values have day <= 12, Claude uses multiple samples to infer.
+- `format="mixed"` handles columns with multiple date formats in the same column (e.g., "2024-01-15" and "Jan 15, 2024") — no need to detect one specific format.
+- Running before category detection means date columns (now dtype=datetime64) are excluded from `select_dtypes(include=["object"])` — fewer columns to check, no wasted work.
+
+### How
+1. For each `object` column, `pd.to_datetime(sample.head(20), format="mixed")` tries parsing — `format="mixed"` handles ISO, US, European, and text month formats automatically.
+2. Success rate computed from `parsed.notna().mean()` — only candidates with >= 60% rate proceed.
+3. Claude prompt sends one line per candidate: column name, samples, success rate. Asks for action + dayfirst flag.
+4. Executor calls `pd.to_datetime(df[col], format="mixed", dayfirst=dayfirst, errors="coerce")` — Pandas built-in, one line, failures become NaT silently.
+5. After execution, `approved_steps = None` so category detection starts fresh on remaining text columns.
+6. Frontend reuses the same stats display (success_rate, will_become_null, samples) with cyan border + Brain icon for `category === 'date_fix'`.
+
+---
+

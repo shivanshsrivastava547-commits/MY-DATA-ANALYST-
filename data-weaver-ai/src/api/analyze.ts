@@ -23,6 +23,7 @@ export interface CleaningStep {
   mappings?: Record<string, string>;
   merge_groups?: Record<string, string[]>;
   merge_count?: number;
+  dayfirst?: boolean;
 }
 
 export async function startAnalysis(
