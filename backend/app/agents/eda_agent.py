@@ -248,6 +248,68 @@ Return ONLY the JSON array. No markdown fences, no explanation."""
                 "kurtosis": safe_float(df[col].kurtosis()),
             }
 
+    # Outlier detection — reuses q25/q75 already computed above
+    outlier_info = {}
+    for col in numeric_cols:
+        stats = eda["numeric_stats"][col]
+        q25, q75 = stats["q25"], stats["q75"]
+        iqr = q75 - q25
+        if iqr == 0:
+            continue
+        lower = q25 - 1.5 * iqr
+        upper = q75 + 1.5 * iqr
+        low_out = df[df[col] < lower][col]
+        high_out = df[df[col] > upper][col]
+        if len(low_out) == 0 and len(high_out) == 0:
+            continue
+        outlier_info[col] = {
+            "lower_bound": round(lower, 2),
+            "upper_bound": round(upper, 2),
+            "low_count": len(low_out),
+            "high_count": len(high_out),
+            "low_examples": sorted([safe_float(v) for v in low_out.head(3).tolist()]),
+            "high_examples": sorted([safe_float(v) for v in high_out.head(3).tolist()], reverse=True),
+            "total": len(low_out) + len(high_out),
+            "percentage": round((len(low_out) + len(high_out)) / len(df) * 100, 2),
+        }
+
+    # Claude assesses outliers — only if any exist
+    if outlier_info and settings.ANTHROPIC_API_KEY:
+        try:
+            o_lines = []
+            for col, info in outlier_info.items():
+                line = f"- {col}: normal range {info['lower_bound']}–{info['upper_bound']}, {info['total']} outliers ({info['percentage']}%)"
+                if info["low_count"] > 0:
+                    line += f"\n  Low: {info['low_examples']} ({info['low_count']} below {info['lower_bound']})"
+                if info["high_count"] > 0:
+                    line += f"\n  High: {info['high_examples']} ({info['high_count']} above {info['upper_bound']})"
+                o_lines.append(line)
+
+            outlier_prompt = f"""You are a data analyst reviewing outliers detected via IQR method. For each column, write ONE sentence: are these likely data errors, legitimate extreme values, or placeholder values? Be specific about the values.
+
+{chr(10).join(o_lines)}
+
+Return ONLY a JSON object where keys are column names and values are your one-sentence assessment. No markdown."""
+
+            client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+            resp = client.messages.create(
+                model=settings.ANTHROPIC_MODEL,
+                max_tokens=500,
+                temperature=0.1,
+                messages=[{"role": "user", "content": outlier_prompt}],
+            )
+            raw = resp.content[0].text.strip()
+            if raw.startswith("```"):
+                raw = raw.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+            assessments = json.loads(raw)
+            for col in outlier_info:
+                if col in assessments:
+                    outlier_info[col]["assessment"] = assessments[col]
+        except Exception as e:
+            print(f"Outlier assessment failed: {e}")
+
+    eda["outlier_analysis"] = outlier_info
+
     update_analysis_status(analysis_id, "running", progress=70)
 
 

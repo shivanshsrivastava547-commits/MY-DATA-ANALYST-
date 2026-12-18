@@ -71,6 +71,17 @@ interface EDAResult {
     uniqueness: number;
     consistency_score: number;
   };
+  outlier_analysis?: Record<string, {
+    lower_bound: number;
+    upper_bound: number;
+    low_count: number;
+    high_count: number;
+    low_examples: number[];
+    high_examples: number[];
+    total: number;
+    percentage: number;
+    assessment?: string;
+  }>;
 }
 
 interface AnalysisMeta {
@@ -704,6 +715,45 @@ export default function AnalysisWorkspace() {
                           </div>
                         </div>
                       )}
+                    </CardContent>
+                  </Card>
+                )}
+
+                {/* Outlier Analysis */}
+                {edaResults.outlier_analysis && Object.keys(edaResults.outlier_analysis).length > 0 && (
+                  <Card className="border-orange-500/30">
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2">
+                        <AlertTriangle className="h-5 w-5 text-orange-400" />
+                        Outlier Analysis
+                      </CardTitle>
+                      <CardDescription>Statistically unusual values detected via IQR method — review before acting</CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                      {Object.entries(edaResults.outlier_analysis).map(([col, info]) => (
+                        <div key={col} className="p-4 bg-muted/30 rounded-lg space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono font-medium">{col}</span>
+                            <Badge variant="outline" className="text-orange-600 border-orange-400">
+                              {info.total} outlier{info.total !== 1 ? 's' : ''} ({info.percentage}%)
+                            </Badge>
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            Normal range: {info.lower_bound.toLocaleString()} – {info.upper_bound.toLocaleString()}
+                            {info.low_count > 0 && (
+                              <span className="ml-3">Low: {info.low_examples.slice(0, 3).join(', ')}</span>
+                            )}
+                            {info.high_count > 0 && (
+                              <span className="ml-3">High: {info.high_examples.slice(0, 3).join(', ')}</span>
+                            )}
+                          </div>
+                          {info.assessment && (
+                            <div className="text-sm text-muted-foreground italic border-l-2 border-blue-400 pl-3">
+                              {info.assessment}
+                            </div>
+                          )}
+                        </div>
+                      ))}
                     </CardContent>
                   </Card>
                 )}

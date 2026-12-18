@@ -349,8 +349,11 @@
 **File Changed:** `backend/app/agents/eda_agent.py`
 
 ### What
-- Added `eda["unique_counts"]` — number of unique values per column.
+- Added `eda["unique_counts"]` — number of unique values per column using pandas' `nunique()`.
 - Added `eda["sample_values"]` — 3 sample non-null values per column, converted to strings for JSON safety.
+- Both fields are computed for every column in the dataset, regardless of type (numeric, categorical, datetime).
+- Placed alongside existing column metadata (`dtypes`, `columns`) so all column-level info is grouped together.
+- Sample values use `dropna()` to skip NaN entries — only real values are shown.
 
 ### Why
 - The EDA agent computes stats (mean, median, std, etc.) but never shows the AI **what the data actually looks like**. It knows a column has mean 42.5 but not that the values are `["New York", "London", "Tokyo"]` — the stats alone can't tell the AI what the column represents.
@@ -379,12 +382,13 @@
 - The first look prompt receives only column metadata (names, types, sample values, unique counts, missing %) — not the full EDA dump.
 - Claude generates a brief 3-4 paragraph narrative: what the data appears to be, what columns represent, issues spotted, and suggested investigation questions.
 - The result is saved as `first_look` on the analysis JSON object — a new field alongside `insights`, `eda`, `charts`.
+- The prompt asks Claude to write conversationally, like briefing a colleague — not a formal report.
 
 ### Why
 - The existing insight agent sends Claude the **entire EDA JSON** and asks for a 7-section report. The result is comprehensive but generic — it reads the same for any dataset.
 - A real data analyst's first step isn't generating a full report — it's **looking at the data** and forming initial impressions. "This looks like sales data, the region column has 4 categories, there's a lot of missing discount data..."
 - The first look prompt is intentionally focused: it only gets column-level info (not full stats) so Claude reasons about **what the data is** rather than computing over numbers.
-- `max_tokens=1000` keeps the response short — this is a brief intro, not a report.
+- `max_tokens=1000` keeps the response short — this is a brief intro, not a report. Saves tokens and keeps the narrative concise.
 - Separate from the existing prompt so the full insights continue working unchanged — zero risk of degrading existing behavior.
 
 ### How
@@ -406,15 +410,17 @@
 
 ### What
 - Added `"first_look": analysis.get("first_look")` to the `get_analysis_results` API response — exposes the narrative to the frontend.
-- Added `firstLook` state variable in `AnalysisWorkspace.tsx`.
+- Added `firstLook` state variable in `AnalysisWorkspace.tsx` — stores the narrative string, `null` when unavailable.
 - Updated `fetchResults` to read `first_look` from the API response and store it in state.
 - Added a "First Look" card at the **top** of the Overview tab — appears above the stat cards, so it's the first thing users see.
+- Card only renders when `firstLook` is not null — older analyses without it show no empty space.
 
 ### Why
 - The backend was generating and saving `first_look` (Step 2), but the API wasn't returning it and the frontend wasn't reading it — the data existed but was invisible.
 - Placing it at the top of the Overview tab makes the user experience feel like a data analyst is guiding them: "Here's what I see in your data" before diving into numbers.
 - The card uses a subtle blue border/background to distinguish it from the stat cards — it's a narrative, not a metric.
 - `whitespace-pre-line` preserves paragraph breaks from the AI's response without needing any markdown parser.
+- Returns `null` for older analyses — the frontend handles this gracefully with conditional rendering, so no backwards compatibility issues.
 
 ### How
 1. Added one line to `analyze.py` return dict: `"first_look": analysis.get("first_look")` — returns `null` if not generated yet, so older analyses still work.
@@ -436,13 +442,14 @@
 - Claude receives a compact column summary (name, type, missing %, unique count, sample values, median) and returns a JSON array of cleaning steps.
 - Each step is executed sequentially — each modifies the DataFrame, and the next step works on the updated data.
 - Every cleaning decision is logged with what was done, why, and how many values/rows were affected.
-- Falls back to original behavior if no API key or if the Claude call fails.
+- Falls back to original behavior if no API key or if the Claude call fails — existing functionality preserved.
 
 ### Why
 - The old cleaning was a "nuclear option" — `dropna(how="any")` removes every row with ANY missing value in ANY column. A dataset with 20 columns where one column has 30% missing would lose ~30% of ALL data, even if the other 19 columns were perfectly clean.
 - Real data scientists don't apply the same cleaning to every dataset. They look at each column and decide: fill with median? mode? a specific value? drop the column? drop the rows? It depends on what the column represents and how much data is missing.
 - Example: a `discount` column with 40% missing might mean "no discount was applied" → fill with 0. But an `age` column with 5% missing → fill with median. A `free_text_notes` column with 85% missing → drop the whole column. These are judgment calls that only make sense with context.
 - Reference stats (median, mean, mode) are computed from the RAW data before any cleaning — so if Claude says "fill age with median", the median comes from the original distribution, not one warped by other fills.
+- Token-efficient: only sends one line per column (~500 tokens total), gets back a compact JSON plan (~300 tokens). The AI makes the decision, pandas executes it.
 
 ### How
 1. Compute reference stats (median, mean, mode per column) from raw data before any modification — stored in `ref_stats` dict.
@@ -463,11 +470,15 @@
 - Added `cleaning_steps` to the TypeScript `preprocessing` interface — array of `{action, column?, reason, affected?}`.
 - Added a "Cleaning Decisions" section inside the existing "Data Preprocessing Summary" card, below the quality metrics.
 - Each step shows: action as a badge, column name in monospace, reason in muted text, and affected count below.
+- Section header includes the `Brain` icon to indicate these are AI-driven decisions.
+- Section uses a border-top separator to visually group it under the preprocessing card.
 
 ### Why
 - The backend now generates per-column cleaning decisions with reasoning, but the user couldn't see them — the data existed in the API response but was invisible.
 - Transparency is critical — if the AI fills missing values or drops columns, the user needs to know what was done and why. Otherwise they can't trust the results.
 - Placed inside the existing preprocessing card (not a new card) because it's part of the same story: "here's what your data looked like, here's what we did to clean it, and here's why."
+- Users who understand the reasoning can verify if the AI made a good call — this builds trust and helps them learn data cleaning concepts.
+- Showing the "affected" count (e.g., "150 values filled with 34.00") lets users gauge the impact of each step.
 
 ### How
 1. Added `cleaning_steps` as optional array in the TypeScript `preprocessing` interface — older analyses without it still work.
@@ -476,6 +487,37 @@
 4. Each step is a flex row: badge → column name + reason → affected count. Responsive, compact.
 5. `step.action.replace(/_/g, ' ')` converts `fill_median` to `fill median` for readability.
 6. ~20 lines of JSX. No new components, no new imports, no new state.
+
+---
+
+## 19. Outlier Detection with AI Assessment
+
+**Date:** 2026-12-19  
+**Files Changed:**
+- `backend/app/agents/eda_agent.py` (detection + Claude assessment)
+- `data-weaver-ai/src/pages/AnalysisWorkspace.tsx` (interface + display card)
+
+### What
+- After computing numeric stats, detect outliers per column using IQR method (Q1 - 1.5×IQR, Q3 + 1.5×IQR).
+- For columns with outliers, collect: bounds, counts, 3 example values per side (low/high), percentage of data affected.
+- Send only columns with outliers to Claude — it returns a one-sentence assessment per column (data error? legitimate extreme? placeholder?).
+- Display an "Outlier Analysis" card in the frontend with column name, range, examples, count, and Claude's assessment.
+- **Does NOT auto-remove** — detection and reporting only. The user decides what to do.
+
+### Why
+- Missing values and duplicates are now handled intelligently (Step 17), but outliers were ignored. A value of 999 in an `age` column or -50 in a `price` column would silently distort means, correlations, and charts.
+- Outliers are more contextual than missing values — a ₹50L salary is an error in an average-employees dataset but valid if CEOs are included. Auto-removing would destroy valid data.
+- Without flagging, users have no idea outliers exist in their data — they'd see skewed means and charts without understanding why.
+- Claude's assessment gives context: "These 999 values are likely placeholders" vs "These high values appear to be legitimate bulk orders." The user reads this and decides.
+- The IQR method is the standard statistical approach for outlier detection — well-understood, works for any distribution shape, and doesn't assume the data is normally distributed.
+
+### How
+1. **Reuses existing computation** — `q25` and `q75` are already computed in `numeric_stats`. IQR = q75 - q25. Zero extra pandas calls for the bounds.
+2. Skips columns where IQR = 0 (all values same) and columns with no outliers — no noise in the results.
+3. Collects 3 example values per side using `head(3)` — enough for Claude to assess, not wasteful.
+4. Claude prompt sends ONLY columns with outliers, capped at `max_tokens=500`. If zero outliers exist, no API call at all.
+5. Claude returns JSON `{"column": "assessment"}` — parsed and attached to each column's outlier info.
+6. Frontend uses conditional rendering — card only appears if `outlier_analysis` has entries. Uses existing `AlertTriangle` icon and `Badge` component. ~35 lines of JSX.
 
 ---
 
