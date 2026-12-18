@@ -15,6 +15,11 @@ export interface CleaningStep {
   outlier_pct?: number;
   lower_bound?: number;
   upper_bound?: number;
+  strip_chars?: string;
+  success_rate?: number;
+  will_become_null?: number;
+  total_values?: number;
+  samples?: string[];
 }
 
 export async function startAnalysis(

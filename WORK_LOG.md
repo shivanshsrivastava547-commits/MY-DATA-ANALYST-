@@ -651,3 +651,35 @@
 
 ---
 
+## 24. Data Type Fixing — Detect Mistyped Numeric Columns
+
+**Date:** 2026-12-19  
+**Files Changed:**  
+- `backend/app/agents/eda_agent.py` (type detection, Claude prompt, conversion executor, first pause point)
+- `data-weaver-ai/src/api/analyze.ts` (type_fix fields in CleaningStep)
+- `data-weaver-ai/src/pages/AnalysisWorkspace.tsx` (purple card styling + type fix stats display)
+
+### What
+- Added automatic detection of text columns that might be numeric — Python tries stripping common characters (`$`, `,`, `%`, spaces) and parsing as float on a sample of 100 values.
+- If any candidates found (>= 50% convertible with character stripping), Claude decides per column: `convert_numeric` (safe) or `keep_as_text` (unsafe, mixed content).
+- Type fix proposal pauses for user approval before cleaning — same review card, purple border, shows success rate, samples, and how many values will become missing.
+- After user approves, `convert_numeric` strips specified characters and uses `pd.to_numeric(errors="coerce")` — unconvertible values become NaN, which the cleaning step then handles.
+- After type fixes execute, `approved_steps` resets to `None` so the cleaning prompt sees the corrected dtypes and can suggest `fill_median` for newly-numeric columns.
+
+### Why
+- Columns like `price: "$1,200"` are stored as text — all numeric analysis (stats, correlations, charts) silently skips them. The user loses valuable data without knowing.
+- Must run before cleaning: if `price` is text, Claude's cleaning can only suggest `fill_mode`. After conversion to float, it correctly suggests `fill_median`. Wrong order = wrong cleaning decisions.
+- Python does the detection (instant, free), Claude only decides the action (small prompt) — only suspicious columns are sent, not the full dataset.
+- The 50% threshold with character stripping catches currency and percentage columns while ignoring truly mixed columns like addresses.
+- Resetting `approved_steps = None` after type fix is critical — it lets the function continue into the cleaning proposal as a fresh first pass on the now-correctly-typed data.
+
+### How
+1. For each `object` column, sample 100 non-null values, try stripping each of `["", "$,", "%", "$, ", "$ "]` and parsing as float — track best success rate and which characters worked.
+2. Columns with >= 50% success rate AND non-empty strip_chars become candidates — pure-text columns (0% rate or no stripping needed) are ignored.
+3. Claude prompt sends one line per candidate: column name, samples, success rate, strip characters — compact context, ~5 lines max.
+4. Claude returns `convert_numeric` or `keep_as_text` per column — proposal only pauses if at least one `convert_numeric` exists.
+5. Executor uses `df[col].astype(str).str.strip()` → strip each character → `pd.to_numeric(errors="coerce")` — Pandas built-in, failures become NaN silently.
+6. Frontend adds purple border + Brain icon for `category === 'type_fix'`, shows "95% convertible (strip '$,') — 12 of 5000 values will become missing" and sample values.
+
+---
+

@@ -530,19 +530,27 @@ export default function AnalysisWorkspace() {
 
         {/* Cleaning Review */}
         {cleaningProposal && analysis.status !== 'completed' && (
-          <Card className={`mb-8 ${cleaningProposal[0]?.category === 'outlier' ? 'border-orange-500/30 bg-orange-500/5' : 'border-blue-500/30 bg-blue-500/5'}`}>
+          <Card className={`mb-8 ${
+            cleaningProposal[0]?.category === 'outlier' ? 'border-orange-500/30 bg-orange-500/5'
+            : cleaningProposal[0]?.category === 'type_fix' ? 'border-purple-500/30 bg-purple-500/5'
+            : 'border-blue-500/30 bg-blue-500/5'
+          }`}>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 {cleaningProposal[0]?.category === 'outlier' ? (
                   <AlertTriangle className="h-5 w-5 text-orange-400" />
                 ) : (
-                  <Brain className="h-5 w-5 text-blue-400" />
+                  <Brain className={`h-5 w-5 ${cleaningProposal[0]?.category === 'type_fix' ? 'text-purple-400' : 'text-blue-400'}`} />
                 )}
-                {cleaningProposal[0]?.category === 'outlier' ? 'Review Outlier Treatment' : 'Review Cleaning Proposal'}
+                {cleaningProposal[0]?.category === 'outlier' ? 'Review Outlier Treatment'
+                  : cleaningProposal[0]?.category === 'type_fix' ? 'Review Column Type Fixes'
+                  : 'Review Cleaning Proposal'}
               </CardTitle>
               <CardDescription>
                 {cleaningProposal[0]?.category === 'outlier'
                   ? 'Claude assessed the outliers in your data. Review each recommendation — uncheck any you want to skip.'
+                  : cleaningProposal[0]?.category === 'type_fix'
+                  ? 'Some columns look numeric but are stored as text. Review which ones to convert — unconvertible values will become missing.'
                   : 'Claude analyzed your data and suggests these cleaning steps. Review each one — uncheck any you want to skip.'}
               </CardDescription>
             </CardHeader>
@@ -590,6 +598,16 @@ export default function AnalysisWorkspace() {
                     {step.assessment && (
                       <p className="text-xs text-muted-foreground/70 mt-1 italic">
                         {step.assessment}
+                      </p>
+                    )}
+                    {step.success_rate !== undefined && (
+                      <p className="text-xs text-muted-foreground/70 mt-1">
+                        {step.success_rate}% convertible{step.strip_chars ? ` (strip "${step.strip_chars}")` : ''} — {step.will_become_null} of {step.total_values} values will become missing
+                      </p>
+                    )}
+                    {step.samples && (
+                      <p className="text-xs font-mono text-muted-foreground/60 mt-1">
+                        e.g. {step.samples.slice(0, 4).join(', ')}
                       </p>
                     )}
                   </div>

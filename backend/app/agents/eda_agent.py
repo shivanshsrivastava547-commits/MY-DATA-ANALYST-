@@ -45,6 +45,113 @@ def run_eda(self, analysis_id: str, approved_steps=None):
         missing_like = normalized.isin({"na", "n/a", "none", "null", "nan"})
         df.loc[missing_like, col] = np.nan
 
+    # Detect text columns that might be numeric
+    has_typefix_steps = approved_steps is not None and any(
+        s.get("action") in ("convert_numeric", "keep_as_text") for s in approved_steps
+    )
+    type_candidates = {}
+    for col in df.select_dtypes(include=["object", "string"]).columns:
+        vals = df[col].dropna()
+        if len(vals) == 0:
+            continue
+        sample = vals.head(100)
+        strip_chars = ""
+        best_rate = 0
+        for chars in ["", "$,", "%", "$, ", "$ "]:
+            converted = 0
+            for v in sample:
+                try:
+                    cleaned = str(v).strip()
+                    for c in chars:
+                        cleaned = cleaned.replace(c, "")
+                    float(cleaned)
+                    converted += 1
+                except (ValueError, TypeError):
+                    pass
+            rate = converted / len(sample)
+            if rate > best_rate:
+                best_rate = rate
+                strip_chars = chars
+        if best_rate >= 0.5 and strip_chars:
+            type_candidates[col] = {
+                "success_rate": round(best_rate * 100, 1),
+                "strip_chars": strip_chars,
+                "samples": [str(v) for v in sample.head(5).tolist()],
+                "total_non_null": len(vals),
+            }
+
+    # Type fix proposal — if candidates found and not already approved
+    if type_candidates and not has_typefix_steps and approved_steps is None and settings.ANTHROPIC_API_KEY:
+        update_analysis_status(analysis_id, "running", progress=7, message="Checking for mistyped columns...")
+        try:
+            tf_lines = []
+            for col, info in type_candidates.items():
+                tf_lines.append(f"- {col}: samples {info['samples']}, {info['success_rate']}% convertible after stripping '{info['strip_chars']}'")
+
+            tf_prompt = f"""You are a data scientist reviewing columns that are stored as text but might be numeric. For each column, decide if conversion is safe.
+
+{chr(10).join(tf_lines)}
+
+For each column return a JSON object with:
+- "action": "convert_numeric" (safe to convert) or "keep_as_text" (unsafe, mixed content)
+- "strip_chars": characters to remove before converting (e.g. "$,")
+- "reason": one sentence why
+
+Return ONLY a JSON object where keys are column names. No markdown."""
+
+            client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+            resp = client.messages.create(
+                model=settings.ANTHROPIC_MODEL,
+                max_tokens=500,
+                temperature=0.1,
+                messages=[{"role": "user", "content": tf_prompt}],
+            )
+            raw = resp.content[0].text.strip()
+            if raw.startswith("```"):
+                raw = raw.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+            tf_decisions = json.loads(raw)
+
+            tf_proposal = []
+            for col, decision in tf_decisions.items():
+                if col not in type_candidates:
+                    continue
+                info = type_candidates[col]
+                action = decision.get("action", "keep_as_text")
+                fail_count = int(info["total_non_null"] * (1 - info["success_rate"] / 100))
+                tf_proposal.append({
+                    "action": action,
+                    "column": col,
+                    "strip_chars": decision.get("strip_chars", info["strip_chars"]),
+                    "reason": decision.get("reason", ""),
+                    "success_rate": info["success_rate"],
+                    "will_become_null": fail_count,
+                    "total_values": info["total_non_null"],
+                    "samples": info["samples"],
+                    "category": "type_fix",
+                })
+
+            actionable = [s for s in tf_proposal if s["action"] == "convert_numeric"]
+            if actionable:
+                job_data = _load_job(f"analysis_{analysis_id}") or {}
+                job_data["cleaning_proposal"] = tf_proposal
+                _save_job(f"analysis_{analysis_id}", job_data)
+                update_analysis_status(analysis_id, "cleaning_review", progress=8, message="Review column type conversions before continuing...")
+                return {"status": "cleaning_review", "proposal": tf_proposal}
+        except Exception as e:
+            print(f"Type fix detection failed: {e}")
+
+    # Execute approved type fixes
+    if has_typefix_steps and approved_steps is not None:
+        for step in approved_steps:
+            if step.get("action") == "convert_numeric" and step.get("column") in df.columns:
+                col = step["column"]
+                chars = step.get("strip_chars", "")
+                cleaned = df[col].astype(str).str.strip()
+                for c in chars:
+                    cleaned = cleaned.str.replace(c, "", regex=False)
+                df[col] = pd.to_numeric(cleaned, errors="coerce")
+        approved_steps = None
+
     original_rows = len(df)
     original_duplicates = int(df.duplicated().sum())
     original_missing = int(df.isnull().sum().sum())
