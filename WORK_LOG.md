@@ -843,3 +843,31 @@
 
 ---
 
+## Change 30 — Dual LLM Provider: Bedrock + Anthropic API
+
+**What:**
+1. Created `backend/app/core/llm.py` — centralized factory with `get_claude_client()` and `is_llm_configured()`
+2. Added `LLM_PROVIDER`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` settings to `config.py`
+3. Replaced all 8 `Anthropic(api_key=...)` calls across 3 files with `get_claude_client()`
+4. Replaced all 7 `settings.ANTHROPIC_API_KEY` guard checks with `is_llm_configured()` — prevents Bedrock users from silently skipping Claude calls
+5. Added `anthropic[bedrock]` to requirements.txt (pulls in boto3 for AWS auth)
+6. Updated `.env.example` with Bedrock configuration options
+
+**Why:**
+1. App was locked to direct Anthropic API — users with AWS Bedrock access couldn't use the platform at all
+2. Bedrock can be cheaper or already covered by existing AWS spend — no separate Anthropic subscription needed
+3. Both `Anthropic` and `AnthropicBedrock` share the same `.messages.create()` API — zero changes needed in business logic
+4. 8 separate `Anthropic()` constructions across 3 files was a maintenance risk — one factory function centralizes this
+5. Guard checks (`settings.ANTHROPIC_API_KEY`) would silently fail for Bedrock users — `is_llm_configured()` checks the right credentials per provider
+6. Default is `LLM_PROVIDER=anthropic` — existing users experience zero change
+
+**How:**
+1. `llm.py` has two functions: `is_llm_configured()` checks credentials per provider, `get_claude_client()` returns the right client
+2. `AnthropicBedrock` import is lazy (inside the if block) — boto3 isn't loaded unless provider is "bedrock"
+3. `eda_agent.py`: import swapped, 5 client creations → `get_claude_client()`, 5 guards → `is_llm_configured()`
+4. `insight_agent.py`: same pattern, 2 clients + 2 guards replaced
+5. `analyze.py`: same pattern, 1 client + 1 guard replaced
+6. Total: 19 lines added (llm.py + config), 0 lines of business logic changed — all existing `.messages.create()` calls untouched
+
+---
+

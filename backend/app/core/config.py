@@ -3,10 +3,18 @@ from typing import Optional
 
 
 class Settings(BaseSettings):
+    # LLM Provider: "anthropic" (direct API) or "bedrock" (AWS)
+    LLM_PROVIDER: str = "anthropic"
+
     # Anthropic / LLM Configuration
-    ANTHROPIC_API_KEY: str = ""  
+    ANTHROPIC_API_KEY: str = ""
     ANTHROPIC_MODEL: str = "claude-haiku-4-5-20251001"
     ANTHROPIC_MAX_TOKENS: int = 1024
+
+    # AWS Bedrock Configuration (only needed if LLM_PROVIDER=bedrock)
+    AWS_ACCESS_KEY_ID: str = ""
+    AWS_SECRET_ACCESS_KEY: str = ""
+    AWS_REGION: str = "us-east-1"
 
     # JWT Configuration
     JWT_SECRET: str = "your-secret-key-change-in-production"

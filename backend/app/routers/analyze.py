@@ -4,7 +4,7 @@ from app.agents.eda_agent import run_eda
 from app.core.job_manager_file import get_job_data, create_analysis, get_analysis
 from app.core.security import get_current_user, TokenData
 from app.core.config import settings
-from anthropic import Anthropic
+from app.core.llm import get_claude_client, is_llm_configured
 from typing import Any
 import uuid
 import re
@@ -198,7 +198,7 @@ async def chat_with_analysis(analysis_id: str, request: ChatRequest, token_data:
     if analysis.get("user_id") != f"auth_{token_data.user_id}":
         raise HTTPException(status_code=403, detail="Access denied")
 
-    if not settings.ANTHROPIC_API_KEY:
+    if not is_llm_configured():
         raise HTTPException(status_code=503, detail="AI service not configured")
 
     context = _build_chat_context(analysis)
@@ -231,7 +231,7 @@ Ambiguity handling:
     messages = [{"role": m.role, "content": m.content} for m in request.history]
     messages.append({"role": "user", "content": request.message})
 
-    client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+    client = get_claude_client()
     resp = client.messages.create(
         model=settings.ANTHROPIC_MODEL,
         max_tokens=1500,

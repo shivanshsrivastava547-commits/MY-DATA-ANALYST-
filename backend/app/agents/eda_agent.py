@@ -2,8 +2,8 @@ from celery import shared_task
 import pandas as pd
 import numpy as np
 import json
-from anthropic import Anthropic
 from app.core.config import settings
+from app.core.llm import get_claude_client, is_llm_configured
 
 
 @shared_task(bind=True)
@@ -81,7 +81,7 @@ def run_eda(self, analysis_id: str, approved_steps=None):
             }
 
     # Type fix proposal — if candidates found and not already approved
-    if type_candidates and not has_typefix_steps and approved_steps is None and settings.ANTHROPIC_API_KEY:
+    if type_candidates and not has_typefix_steps and approved_steps is None and is_llm_configured():
         update_analysis_status(analysis_id, "running", progress=7, message="Checking for mistyped columns...")
         try:
             tf_lines = []
@@ -99,7 +99,7 @@ For each column return a JSON object with:
 
 Return ONLY a JSON object where keys are column names. No markdown."""
 
-            client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+            client = get_claude_client()
             resp = client.messages.create(
                 model=settings.ANTHROPIC_MODEL,
                 max_tokens=500,
@@ -173,7 +173,7 @@ Return ONLY a JSON object where keys are column names. No markdown."""
         except Exception:
             pass
 
-    if date_candidates and not has_date_steps and approved_steps is None and settings.ANTHROPIC_API_KEY:
+    if date_candidates and not has_date_steps and approved_steps is None and is_llm_configured():
         update_analysis_status(analysis_id, "running", progress=8, message="Checking for date columns stored as text...")
         try:
             dt_lines = []
@@ -191,7 +191,7 @@ For each column return a JSON object with:
 
 Return ONLY a JSON object where keys are column names. No markdown."""
 
-            client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+            client = get_claude_client()
             resp = client.messages.create(
                 model=settings.ANTHROPIC_MODEL,
                 max_tokens=500,
@@ -250,7 +250,7 @@ Return ONLY a JSON object where keys are column names. No markdown."""
         if 2 <= nunique <= 100:
             cat_candidates[col] = [str(v) for v in df[col].dropna().unique().tolist()]
 
-    if cat_candidates and not has_merge_steps and approved_steps is None and settings.ANTHROPIC_API_KEY:
+    if cat_candidates and not has_merge_steps and approved_steps is None and is_llm_configured():
         update_analysis_status(analysis_id, "running", progress=8, message="Checking for inconsistent category names...")
         try:
             cat_lines = []
@@ -268,7 +268,7 @@ For each column that has inconsistencies, return a JSON object with:
 Only include columns that actually have inconsistencies. If a column is clean, omit it.
 Return ONLY a JSON object where keys are column names. Return empty object {{}} if nothing to merge. No markdown."""
 
-            client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+            client = get_claude_client()
             resp = client.messages.create(
                 model=settings.ANTHROPIC_MODEL,
                 max_tokens=800,
@@ -346,7 +346,7 @@ Return ONLY a JSON object where keys are column names. Return empty object {{}} 
     if approved_steps is not None:
         cleaning_steps = approved_steps
         update_analysis_status(analysis_id, "running", progress=10, message="Applying your approved cleaning steps...")
-    elif settings.ANTHROPIC_API_KEY:
+    elif is_llm_configured():
         try:
             cleaning_prompt = f"""You are a data scientist cleaning a dataset. Return a JSON array of cleaning steps in execution order.
 
@@ -375,7 +375,7 @@ Rules:
 
 Return ONLY the JSON array. No markdown fences, no explanation."""
 
-            client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+            client = get_claude_client()
             resp = client.messages.create(
                 model=settings.ANTHROPIC_MODEL,
                 max_tokens=1000,
@@ -586,7 +586,7 @@ Return ONLY the JSON array. No markdown fences, no explanation."""
         }
 
     # Claude assesses outliers — only if any exist
-    if outlier_info and settings.ANTHROPIC_API_KEY:
+    if outlier_info and is_llm_configured():
         try:
             o_lines = []
             for col, info in outlier_info.items():
@@ -608,7 +608,7 @@ For each column return a JSON object with:
 
 Return ONLY a JSON object where keys are column names. No markdown."""
 
-            client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+            client = get_claude_client()
             resp = client.messages.create(
                 model=settings.ANTHROPIC_MODEL,
                 max_tokens=500,

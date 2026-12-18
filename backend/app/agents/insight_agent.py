@@ -1,6 +1,6 @@
 from celery import shared_task
-from anthropic import Anthropic
 from app.core.config import settings
+from app.core.llm import get_claude_client, is_llm_configured
 import json
 
 
@@ -68,7 +68,7 @@ def generate_insights(self, analysis_id: str):
     update_analysis_status(analysis_id, "running", progress=15, message="Claude is writing your first look...")
     # --- First Look: short narrative about what this data is ---
     first_look_text = None
-    if settings.ANTHROPIC_API_KEY:
+    if is_llm_configured():
         try:
             column_summary = []
             for col in eda_data.get("columns", []):
@@ -91,7 +91,7 @@ Columns:
 
 Write conversationally, like you're briefing a colleague. Be specific — reference actual column names and values."""
 
-            client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+            client = get_claude_client()
             first_look_response = client.messages.create(
                 model=settings.ANTHROPIC_MODEL,
                 max_tokens=1000,
@@ -113,7 +113,7 @@ Write conversationally, like you're briefing a colleague. Be specific — refere
     # --- Full Insights: detailed analysis report ---
     insights_text = None
 
-    if settings.ANTHROPIC_API_KEY:
+    if is_llm_configured():
         try:
             update_analysis_status(analysis_id, "running", progress=50, message="Claude is analyzing your data...")
 
@@ -139,7 +139,7 @@ Full EDA Results:
 
 Format your response with clear sections and bullet points. Be specific and quantitative where possible."""
             
-            client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+            client = get_claude_client()
             response = client.messages.create(
                 model=settings.ANTHROPIC_MODEL,
                 max_tokens=settings.ANTHROPIC_MAX_TOKENS,
@@ -154,7 +154,7 @@ Format your response with clear sections and bullet points. Be specific and quan
             print(f"API call failed: {str(e)}, using synthetic insights")
             insights_text = None
     else:
-        print(f"WARNING: No ANTHROPIC_API_KEY set, using synthetic insights for {analysis_id}")
+        print(f"WARNING: No LLM configured, using synthetic insights for {analysis_id}")
     
     # Use synthetic insights if API failed
     if not insights_text:
