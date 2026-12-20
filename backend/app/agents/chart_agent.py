@@ -1,3 +1,9 @@
+"""
+Chart generation agent.
+
+Builds Plotly visualizations for analysis results and user-selected datasets.
+"""
+
 from celery import shared_task
 import pandas as pd
 import plotly.express as px
