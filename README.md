@@ -10,6 +10,13 @@ AI-powered data analysis platform with FastAPI backend and React frontend.
 - Store analysis jobs in backend job storage
 - Support user auth flow (JWT-based backend endpoints)
 
+## Typical Workflow
+
+- Upload a dataset from the frontend
+- Review the generated analysis plan
+- Approve the analysis steps
+- Explore charts and insights from the completed job
+
 ## Tech Stack
 
 - Backend: FastAPI, Pandas, NumPy, SQLAlchemy
