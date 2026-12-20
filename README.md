@@ -102,6 +102,8 @@ Frontend URL: http://localhost:5173
 - Keep `.env` out of git.
 - For production, use PostgreSQL/MySQL instead of SQLite.
 - Use a strong JWT secret in production.
+- Restart the backend after changing environment variables.
+- Use the API docs page to inspect and test backend endpoints.
 
 ## License
 
