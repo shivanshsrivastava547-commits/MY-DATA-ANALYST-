@@ -1,3 +1,10 @@
+"""
+Exploratory Data Analysis agent.
+
+Provides dataset profiling, visualizations, and summary statistics for
+data analysis workflows.
+"""
+
 from celery import shared_task
 import pandas as pd
 import numpy as np
