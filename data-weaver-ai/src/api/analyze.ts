@@ -51,7 +51,12 @@ export async function approveCleaning(
   const res = await backend.post(`/analyze/${analysisId}/approve-cleaning`, {
     steps,
   });
-  return res.data;
+  return res.data as {
+    analysis_id: string;
+    status?: string;
+    message?: string;
+    cleaning_proposal?: CleaningStep[];
+  };
 }
 
 export interface ChatMessage {

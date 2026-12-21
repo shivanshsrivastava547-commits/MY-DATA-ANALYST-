@@ -4,9 +4,20 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel, EmailStr
 from app.core.database import get_db
 from app.core.security import hash_password, verify_password, create_access_token, get_current_user, TokenData
+from app.core.tracing import traced
 from app.models.user import User
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def _trace_auth_inputs(_inputs: dict) -> dict:
+    # Never record emails, passwords, or tokens in traces.
+    return {}
+
+
+def _trace_auth_outputs(_output: object) -> dict:
+    # Strip the access token/email from AuthResponse; success is visible from the run status.
+    return {"ok": True}
 
 
 class SignUpRequest(BaseModel):
@@ -27,6 +38,7 @@ class AuthResponse(BaseModel):
 
 
 @router.post("/signup", response_model=AuthResponse)
+@traced(name="auth.signup", run_type="chain", process_inputs=_trace_auth_inputs, process_outputs=_trace_auth_outputs)
 def signup(request: SignUpRequest, db: Session = Depends(get_db)):
     """Register a new user"""
    
@@ -62,6 +74,7 @@ def signup(request: SignUpRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/login", response_model=AuthResponse)
+@traced(name="auth.login", run_type="chain", process_inputs=_trace_auth_inputs, process_outputs=_trace_auth_outputs)
 def login(request: LoginRequest, db: Session = Depends(get_db)):
     """Login user and return access token"""
     user = db.query(User).filter(User.email == request.email).first()
@@ -83,6 +96,7 @@ def login(request: LoginRequest, db: Session = Depends(get_db)):
 
 
 @router.get("/me")
+@traced(name="auth.me", run_type="chain", process_inputs=_trace_auth_inputs, process_outputs=_trace_auth_outputs)
 def get_current_user_info(token_data: TokenData = Depends(get_current_user), db: Session = Depends(get_db)):
     """Get current authenticated user (requires token in Authorization header)"""
     user = db.query(User).filter(User.id == token_data.user_id).first()

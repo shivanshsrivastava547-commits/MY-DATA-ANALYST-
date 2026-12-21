@@ -15,3 +15,20 @@ backend.interceptors.request.use((config) => {
   }
   return config;
 });
+
+// If the stored JWT has expired (24h), clear the stale session and send the
+// user back to the login page instead of showing confusing 401 errors.
+backend.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error?.response?.status === 401) {
+      authService.removeToken();
+      localStorage.removeItem("jwt_user_email");
+      localStorage.removeItem("jwt_user_id");
+      if (!window.location.pathname.startsWith("/auth")) {
+        window.location.assign("/auth");
+      }
+    }
+    return Promise.reject(error);
+  }
+);

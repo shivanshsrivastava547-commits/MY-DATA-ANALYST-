@@ -1,11 +1,25 @@
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from app.agents.eda_agent import run_eda
-from app.core.job_manager_file import get_job_data, create_analysis, get_analysis
+from app.core.job_manager_file import (
+    get_job_data,
+    create_analysis,
+    get_analysis,
+    save_analysis_trace,
+)
 from app.core.security import get_current_user, TokenData
 from app.core.config import settings
-from app.core.llm import get_claude_client, is_llm_configured
+from app.core.llm import (
+    get_llm_client,
+    get_llm_model,
+    is_llm_configured,
+    llm_error_metadata,
+    llm_trace_extra,
+)
+from app.core import flow as flow_trace
+from app.core.tracing import add_trace_metadata, add_trace_tags, elapsed_ms, trace_stage, traced
 from typing import Any
+from time import perf_counter
 import uuid
 import re
 import pandas as pd
@@ -21,6 +35,13 @@ class AnalyzeRequest(BaseModel):
 class ApproveCleaningRequest(BaseModel):
     steps: list[dict[str, Any]]
 
+@traced(name="api.analyze", run_type="chain")
+async def _analyze_traced(job_id: str, analysis_id: str):
+    add_trace_tags("api", "analysis")
+    add_trace_metadata(job_id=job_id, analysis_id=analysis_id)
+    return run_eda(analysis_id)
+
+
 @router.post("")
 async def analyze_data(request: AnalyzeRequest):
     job_data = get_job_data(request.job_id)
@@ -28,20 +49,48 @@ async def analyze_data(request: AnalyzeRequest):
         raise HTTPException(status_code=404, detail="Job not found")
 
     analysis_id = str(uuid.uuid4())
-    create_analysis(analysis_id, request.job_id, request.user_id)
+    flow = flow_trace.for_job(request.job_id, filename=(job_data or {}).get("filename"))
+    flow = flow_trace.add_metadata(flow, analysis_id=analysis_id, user_id=request.user_id)
+    create_analysis(analysis_id, request.job_id, request.user_id, trace=flow)
 
-    result = run_eda(analysis_id)
+    started = perf_counter()
+    with flow_trace.bind(flow):
+        try:
+            result = await _analyze_traced(job_id=request.job_id, analysis_id=analysis_id)
+        except Exception as exc:
+            flow_trace.note_stage_duration(flow, "analyze", elapsed_ms(started))
+            flow_trace.finalize(
+                flow,
+                outputs={
+                    "analysis_id": analysis_id,
+                    "status": "failed",
+                    "error": str(exc),
+                },
+                metadata={"analysis_id": analysis_id, "stage": "eda_failed", "last_error": str(exc)},
+                error=str(exc),
+            )
+            if flow:
+                save_analysis_trace(analysis_id, flow)
+            raise
+    flow_trace.note_stage_duration(flow, "analyze", elapsed_ms(started))
 
     if isinstance(result, dict) and result.get("status") == "cleaning_review":
+        proposal = result.get("proposal", [])
+        flow_trace.note(flow, stage="cleaning_review", proposed_steps=len(proposal))
+        if flow:
+            save_analysis_trace(analysis_id, flow)
         return {
             "analysis_id": analysis_id,
             "status": "cleaning_review",
             "message": "Review the proposed cleaning steps before continuing",
-            "cleaning_proposal": result.get("proposal", []),
+            "cleaning_proposal": proposal,
         }
 
     analysis = get_analysis(analysis_id)
     preprocessing = analysis.get("eda", {}).get("preprocessing", {})
+    flow_trace.note(flow, stage="eda_completed", cleaned_rows=preprocessing.get("cleaned_rows"))
+    if flow:
+        save_analysis_trace(analysis_id, flow)
     return {
         "analysis_id": analysis_id,
         "status": "completed",
@@ -50,16 +99,63 @@ async def analyze_data(request: AnalyzeRequest):
     }
 
 
+@traced(name="api.approve_cleaning", run_type="chain")
+async def _approve_cleaning_traced(analysis_id: str, steps: list[dict[str, Any]]):
+    add_trace_tags("api", "cleaning")
+    add_trace_metadata(
+        analysis_id=analysis_id,
+        job_id=(get_analysis(analysis_id) or {}).get("job_id"),
+        approved_step_count=len(steps),
+        approved_actions=[s.get("action") for s in steps],
+    )
+    return run_eda(analysis_id, approved_steps=steps)
+
+
 @router.post("/{analysis_id}/approve-cleaning")
 async def approve_cleaning(analysis_id: str, request: ApproveCleaningRequest):
     analysis = get_analysis(analysis_id)
     if not analysis:
         raise HTTPException(status_code=404, detail="Analysis not found")
 
-    run_eda(analysis_id, approved_steps=request.steps)
+    flow = flow_trace.for_analysis(analysis_id, analysis)
+    started = perf_counter()
+    with flow_trace.bind(flow):
+        try:
+            result = await _approve_cleaning_traced(analysis_id=analysis_id, steps=request.steps)
+        except Exception as exc:
+            flow_trace.note_stage_duration(flow, "approve", elapsed_ms(started))
+            flow_trace.finalize(
+                flow,
+                outputs={
+                    "analysis_id": analysis_id,
+                    "status": "failed",
+                    "error": str(exc),
+                },
+                metadata={"analysis_id": analysis_id, "stage": "cleaning_failed", "last_error": str(exc)},
+                error=str(exc),
+            )
+            if flow:
+                save_analysis_trace(analysis_id, flow)
+            raise
+    flow_trace.note_stage_duration(flow, "approve", elapsed_ms(started))
+
+    if isinstance(result, dict) and result.get("status") == "cleaning_review":
+        proposal = result.get("proposal", [])
+        flow_trace.note(flow, stage="cleaning_review", proposed_steps=len(proposal))
+        if flow:
+            save_analysis_trace(analysis_id, flow)
+        return {
+            "analysis_id": analysis_id,
+            "status": "cleaning_review",
+            "message": "Review the next proposed cleaning steps before continuing",
+            "cleaning_proposal": proposal,
+        }
 
     analysis = get_analysis(analysis_id)
     preprocessing = analysis.get("eda", {}).get("preprocessing", {})
+    flow_trace.note(flow, stage="eda_completed", cleaned_rows=preprocessing.get("cleaned_rows"))
+    if flow:
+        save_analysis_trace(analysis_id, flow)
     return {
         "analysis_id": analysis_id,
         "status": "completed",
@@ -156,6 +252,16 @@ def _load_analysis_df(analysis: dict):
     return pd.DataFrame(job["data"])
 
 
+@traced(
+    name="chat.execute_code",
+    run_type="tool",
+    process_inputs=lambda inputs: {"code": inputs.get("code")},
+    process_outputs=lambda output: {
+        "type": output.get("type"),
+        "rows": len(output["rows"]) if output.get("rows") is not None else None,
+        "columns": output.get("columns"),
+    },
+)
 def _execute_code(code: str, df: pd.DataFrame) -> dict:
     allowed_builtins = {
         "len": len, "range": range, "int": int, "float": float,
@@ -189,19 +295,42 @@ def _extract_code_blocks(text: str) -> list[str]:
     return re.findall(r"```python\n(.*?)```", text, re.DOTALL)
 
 
-@router.post("/{analysis_id}/chat")
-async def chat_with_analysis(analysis_id: str, request: ChatRequest, token_data: TokenData = Depends(get_current_user)):
-    analysis = get_analysis(analysis_id)
-    if not analysis:
-        raise HTTPException(status_code=404, detail="Analysis not found")
+def _trace_chat_inputs(inputs: dict) -> dict:
+    request = inputs.get("request")
+    history = getattr(request, "history", None) or []
+    return {
+        "analysis_id": inputs.get("analysis_id"),
+        "message": getattr(request, "message", None),
+        "history_turns": len(history),
+    }
 
-    if analysis.get("user_id") != f"auth_{token_data.user_id}":
-        raise HTTPException(status_code=403, detail="Access denied")
 
-    if not is_llm_configured():
-        raise HTTPException(status_code=503, detail="AI service not configured")
+def _trace_chat_outputs(output: dict) -> dict:
+    return {
+        "reply_chars": len(output.get("reply", "") or ""),
+        "code_blocks": len(_extract_code_blocks(output.get("reply", "") or "")),
+        "code_results": len(output.get("code_results", []) or []),
+    }
 
-    context = _build_chat_context(analysis)
+
+@traced(
+    name="api.chat",
+    run_type="chain",
+    process_inputs=_trace_chat_inputs,
+    process_outputs=_trace_chat_outputs,
+)
+async def _chat_traced(analysis_id: str, request: ChatRequest, analysis: dict):
+    add_trace_tags("api", "chat")
+    add_trace_metadata(analysis_id=analysis_id, job_id=analysis.get("job_id"), history_turns=len(request.history))
+
+    with trace_stage("chat.build_context"):
+        context = _build_chat_context(analysis)
+        eda = analysis.get("eda", {}) or {}
+        add_trace_metadata(
+            schema_cols=len(eda.get("columns", []) or []),
+            context_chars=len(context),
+            history_turns=len(request.history),
+        )
 
     system_prompt = f"""You are a data analyst assistant. The user has uploaded a dataset and completed an analysis. You have access to the cleaned DataFrame as `df`.
 
@@ -230,14 +359,37 @@ Ambiguity handling:
 
     messages = [{"role": m.role, "content": m.content} for m in request.history]
     messages.append({"role": "user", "content": request.message})
-
-    client = get_claude_client()
-    resp = client.messages.create(
-        model=settings.ANTHROPIC_MODEL,
-        max_tokens=1500,
-        system=system_prompt,
-        messages=messages,
+    prompt_chars = len(system_prompt) + sum(len(m["content"]) for m in messages)
+    add_trace_metadata(
+        prompt_chars=prompt_chars,
+        system_prompt_chars=len(system_prompt),
+        context_chars=len(context),
+        model=get_llm_model(),
     )
+
+    try:
+        client = get_llm_client()
+        resp = client.messages.create(
+            model=get_llm_model(),
+            max_tokens=1500,
+            system=system_prompt,
+            messages=messages,
+            langsmith_extra=llm_trace_extra(
+                "chat reply",
+                prompt_chars=prompt_chars,
+                history_turns=len(request.history),
+            ),
+        )
+    except Exception as e:
+        add_trace_metadata(**llm_error_metadata("chat reply", e))
+        error_text = str(e).lower()
+        if "429" in error_text or "resource_exhausted" in error_text or "quota" in error_text or "rate limit" in error_text:
+            raise HTTPException(
+                status_code=429,
+                detail="AI provider rate limit reached. Please wait a moment and try again.",
+            )
+        print(f"Chat LLM call failed: {e}")
+        raise HTTPException(status_code=502, detail="AI provider request failed. Please try again.")
 
     reply_text = resp.content[0].text
     code_blocks = _extract_code_blocks(reply_text)
@@ -249,4 +401,25 @@ Ambiguity handling:
             for code in code_blocks:
                 code_results.append(_execute_code(code, df))
 
+    add_trace_metadata(code_blocks=len(code_blocks), code_results=len(code_results))
     return {"reply": reply_text, "code_results": code_results}
+
+
+@router.post("/{analysis_id}/chat")
+async def chat_with_analysis(analysis_id: str, request: ChatRequest, token_data: TokenData = Depends(get_current_user)):
+    analysis = get_analysis(analysis_id)
+    if not analysis:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+
+    if analysis.get("user_id") != f"auth_{token_data.user_id}":
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    if not is_llm_configured():
+        raise HTTPException(status_code=503, detail="AI service not configured")
+
+    # Chat messages are child spans of the flow root; the root is finalised
+    # when insights finish (or on a fatal error), so don't update it here.
+    flow = flow_trace.for_analysis(analysis_id, analysis)
+    with flow_trace.bind(flow):
+        response = await _chat_traced(analysis_id=analysis_id, request=request, analysis=analysis)
+    return response

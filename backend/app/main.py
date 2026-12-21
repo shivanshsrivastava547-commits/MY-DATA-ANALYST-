@@ -1,6 +1,9 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+# Configure LangSmith tracing before any agent / LLM code is imported
+from app.core import tracing  # noqa: F401
+from app.core.llm import get_llm_model, get_llm_provider, is_llm_configured
 from app.routers import upload, analyze, charts, insights, dashboard, export, status, connect, auth
 from app.core.database import init_db
 
@@ -11,9 +14,19 @@ init_db()
 
 from app.core.config import settings
 
+_local_origins = {
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+}
+allowed_origins = list(dict.fromkeys(
+    [settings.FRONTEND_URL.rstrip("/"), *sorted(_local_origins)]
+))
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.FRONTEND_URL],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -31,4 +44,10 @@ app.include_router(status.router, prefix="/status", tags=["Status"])
 
 @app.get("/health")
 def health_check():
-    return {"status": "healthy"}
+    return {
+        "status": "healthy",
+        "langsmith_tracing": tracing.is_langsmith_enabled(),
+        "llm_provider": get_llm_provider(),
+        "llm_model": get_llm_model(),
+        "llm_configured": is_llm_configured(),
+    }

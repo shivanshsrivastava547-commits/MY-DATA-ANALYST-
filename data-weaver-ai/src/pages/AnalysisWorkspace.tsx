@@ -122,6 +122,19 @@ interface DataPreview {
   total_rows: number;
 }
 
+// Pull a readable message out of an axios/API error.
+function getErrorMessage(error: unknown, fallback: string): string {
+  const err = error as { response?: { data?: { detail?: unknown } }; message?: string };
+  const detail = err?.response?.data?.detail;
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (Array.isArray(detail) && detail.length) {
+    const first = detail[0] as { msg?: string };
+    if (first?.msg) return first.msg;
+  }
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}
+
 // Helper to safely parse EDA results from database JSON
 function parseEDAResult(data: unknown): EDAResult | null {
   if (!data || typeof data !== 'object') return null;
@@ -210,11 +223,13 @@ export default function AnalysisWorkspace() {
     setLoading(true);
 
     let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let pollFailures = 0;
 
     const startPolling = () => {
       pollTimer = setInterval(async () => {
         try {
           const status = await getAnalysisStatus(id);
+          pollFailures = 0;
           setProcessingStatus(status);
           setAnalysis((prev) => prev ? { ...prev, status: status.status } : prev);
 
@@ -223,6 +238,7 @@ export default function AnalysisWorkspace() {
             await fetchResults();
             await ensureCharts();
             await ensureInsights();
+            await fetchResults();
             await fetchPreview();
             setActiveAgents([]);
             setLoading(false);
@@ -239,11 +255,15 @@ export default function AnalysisWorkspace() {
             setActiveAgents(['EDA Agent']);
           }
         } catch (error) {
+          // Tolerate a few transient failures (e.g. briefly locked file or
+          // network blip) before giving up on polling.
+          pollFailures += 1;
+          if (pollFailures < 5) return;
           setActiveAgents([]);
           if (pollTimer) clearInterval(pollTimer);
           toast({
             title: 'Error',
-            description: error instanceof Error ? error.message : 'Failed to poll analysis status',
+            description: getErrorMessage(error, 'Failed to poll analysis status'),
             variant: 'destructive',
           });
           setLoading(false);
@@ -262,6 +282,7 @@ export default function AnalysisWorkspace() {
           await fetchResults();
           await ensureCharts();
           await ensureInsights();
+          await fetchResults();
           await fetchPreview();
           setActiveAgents([]);
           setLoading(false);
@@ -280,7 +301,7 @@ export default function AnalysisWorkspace() {
       } catch (error) {
         toast({
           title: 'Error loading analysis',
-          description: error instanceof Error ? error.message : 'An error occurred',
+          description: getErrorMessage(error, 'An error occurred'),
           variant: 'destructive',
         });
         setLoading(false);
@@ -369,18 +390,37 @@ export default function AnalysisWorkspace() {
 
     try {
       const approved = cleaningProposal.filter((_, i) => checkedSteps.has(i));
-      await approveCleaning(id, approved);
+      const res = await approveCleaning(id, approved);
+
+      // The pipeline can pause more than once (e.g. cleaning plan → outlier
+      // treatment). Keep showing the review card for the next round.
+      let nextProposal = res?.status === 'cleaning_review' ? res.cleaning_proposal : null;
+      if (!nextProposal && res?.status === 'cleaning_review') {
+        const result = await getAnalysisResults(id);
+        nextProposal = result?.cleaning_proposal || null;
+      }
+      if (res?.status === 'cleaning_review' && nextProposal?.length) {
+        await fetchResults();
+        setCleaningProposal(nextProposal);
+        setCheckedSteps(new Set(nextProposal.map((_, i) => i)));
+        setProcessingStatus({ status: 'cleaning_review', progress: 0, message: res.message });
+        setAnalysis((prev) => prev ? { ...prev, status: 'cleaning_review' } : prev);
+        setActiveAgents([]);
+        return;
+      }
+
       setCleaningProposal(null);
       await fetchResults();
       await ensureCharts();
       await ensureInsights();
+      await fetchResults();
       await fetchPreview();
       setActiveAgents([]);
       setAnalysis((prev) => prev ? { ...prev, status: 'completed' } : prev);
     } catch (error) {
       toast({
         title: 'Cleaning failed',
-        description: error instanceof Error ? error.message : 'Failed to apply cleaning steps',
+        description: getErrorMessage(error, 'Failed to apply cleaning steps'),
         variant: 'destructive',
       });
     } finally {
@@ -408,8 +448,8 @@ export default function AnalysisWorkspace() {
       const historyForApi = chatMessages.map(({ role, content }) => ({ role, content }));
       const res = await chatWithAnalysis(id, userMsg.content, historyForApi);
       setChatMessages([...updatedHistory, { role: 'assistant', content: res.reply, code_results: res.code_results }]);
-    } catch {
-      setChatMessages([...updatedHistory, { role: 'assistant', content: 'Sorry, I had trouble processing that. Please try again.' }]);
+    } catch (error) {
+      setChatMessages([...updatedHistory, { role: 'assistant', content: getErrorMessage(error, 'Sorry, I had trouble processing that. Please try again.') }]);
     } finally {
       setChatLoading(false);
     }
@@ -581,14 +621,14 @@ export default function AnalysisWorkspace() {
               </CardTitle>
               <CardDescription>
                 {cleaningProposal[0]?.category === 'outlier'
-                  ? 'Claude assessed the outliers in your data. Review each recommendation — uncheck any you want to skip.'
+                  ? 'The AI assessed the outliers in your data. Review each recommendation — uncheck any you want to skip.'
                   : cleaningProposal[0]?.category === 'type_fix'
                   ? 'Some columns look numeric but are stored as text. Review which ones to convert — unconvertible values will become missing.'
                   : cleaningProposal[0]?.category === 'category_fix'
-                  ? 'Claude found values that mean the same thing but are written differently. Review the merge mappings — uncheck any you disagree with.'
+                  ? 'The AI found values that mean the same thing but are written differently. Review the merge mappings — uncheck any you disagree with.'
                   : cleaningProposal[0]?.category === 'date_fix'
                   ? 'Some columns contain dates stored as text. Review which ones to convert — unparseable values will become missing.'
-                  : 'Claude analyzed your data and suggests these cleaning steps. Review each one — uncheck any you want to skip.'}
+                  : 'The AI analyzed your data and suggests these cleaning steps. Review each one — uncheck any you want to skip.'}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -1077,7 +1117,7 @@ export default function AnalysisWorkspace() {
                         </div>
                         <div>
                           <h2 className="text-2xl font-bold">AI Analysis Summary</h2>
-                          <p className="text-sm text-white/70">Intelligent insights from Claude</p>
+                          <p className="text-sm text-white/70">Intelligent insights from the AI</p>
                         </div>
                       </div>
                     </div>
@@ -1221,7 +1261,7 @@ export default function AnalysisWorkspace() {
                   <MessageCircle className="h-5 w-5 text-primary" />
                   Ask About Your Data
                 </CardTitle>
-                <CardDescription>Chat with Claude about your analysis — ask questions, request explanations, or explore your data further.</CardDescription>
+                <CardDescription>Chat with the AI about your analysis — ask questions, request explanations, or explore your data further.</CardDescription>
               </CardHeader>
               <CardContent className="flex-1 flex flex-col min-h-0">
                 <ScrollArea className="flex-1 pr-4 mb-4">

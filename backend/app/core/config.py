@@ -3,7 +3,8 @@ from typing import Optional
 
 
 class Settings(BaseSettings):
-    # LLM Provider: "anthropic" (direct API) or "bedrock" (AWS)
+    # LLM Provider: "anthropic" (direct API), "bedrock" (AWS) or
+    # "gemini" (Google AI Studio / Gemini API, alias "google")
     LLM_PROVIDER: str = "anthropic"
 
     # Anthropic / LLM Configuration
@@ -15,6 +16,13 @@ class Settings(BaseSettings):
     AWS_ACCESS_KEY_ID: str = ""
     AWS_SECRET_ACCESS_KEY: str = ""
     AWS_REGION: str = "us-east-1"
+
+    # Google AI Studio / Gemini API (only needed if LLM_PROVIDER=gemini)
+    # Free API key: https://aistudio.google.com/apikey
+    GEMINI_API_KEY: str = ""
+    GOOGLE_API_KEY: str = ""  # accepted alias for GEMINI_API_KEY
+    # Free-tier friendly default: 15 RPM / 500 RPD (limits may change)
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
 
     # JWT Configuration
     JWT_SECRET: str = "your-secret-key-change-in-production"
@@ -31,6 +39,17 @@ class Settings(BaseSettings):
 
     # Optional API Keys
     OPENAI_API_KEY: Optional[str] = None
+
+    # LangSmith Observability (tracing)
+    LANGSMITH_TRACING: bool = False
+    LANGSMITH_API_KEY: str = ""
+    LANGSMITH_PROJECT: str = "data-analytics-agent"
+    # Must match your LangSmith account region (US default, EU/APAC/AWS data planes)
+    LANGSMITH_ENDPOINT: str = "https://api.smith.langchain.com"
+    # Legacy LANGCHAIN_* aliases (still accepted by LangSmith)
+    LANGCHAIN_TRACING_V2: bool = False
+    LANGCHAIN_API_KEY: str = ""
+    LANGCHAIN_PROJECT: str = ""
 
     # File Configuration
     MAX_UPLOAD_SIZE_MB: int = 50

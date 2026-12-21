@@ -35,6 +35,16 @@ const createMockSession = (email: string): Session => ({
   user: createMockUser(email),
 } as Session);
 
+// Decode the JWT payload (no signature check) to detect expired tokens early.
+const isTokenExpired = (token: string): boolean => {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now();
+  } catch {
+    return false;
+  }
+};
+
 // Helper to create JWT-based user from auth response
 const createJWTUser = (userId: string, email: string, token: string): User => ({
   id: userId,
@@ -74,8 +84,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // JWT auth: check for stored token
     const token = authService.getStoredToken();
     if (token) {
-      // In a real app, you'd verify the token here
-      // For now, we'll just use it if it exists
+      if (isTokenExpired(token)) {
+        // Stale session from a previous day — clear it so ProtectedRoute
+        // sends the user to the login page instead of throwing 401s.
+        authService.removeToken();
+        localStorage.removeItem('jwt_user_email');
+        localStorage.removeItem('jwt_user_id');
+        setLoading(false);
+        return;
+      }
+
       const storedEmail = localStorage.getItem('jwt_user_email');
       const storedUserId = localStorage.getItem('jwt_user_id');
       

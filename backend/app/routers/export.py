@@ -1,10 +1,53 @@
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
+import json
 import pandas as pd
 import numpy as np
 from app.core.job_manager_file import get_analysis, get_job_data
+from app.core import flow as flow_trace
+from app.core.tracing import add_trace_metadata, add_trace_tags, traced
 
 router = APIRouter()
+
+
+def _trace_export_inputs(inputs: dict) -> dict:
+    analysis = inputs.get("analysis") or {}
+    return {
+        "analysis_id": inputs.get("analysis_id"),
+        "job_id": analysis.get("job_id"),
+        "has_eda": bool(analysis.get("eda")),
+        "charts_count": len(analysis.get("charts") or []),
+    }
+
+
+def _trace_export_analysis_outputs(output: dict) -> dict:
+    data = output.get("data") or {}
+    return {
+        "analysis_id": output.get("analysis_id"),
+        "sections": sorted(data.keys()),
+    }
+
+
+def _trace_export_python_outputs(output: str) -> dict:
+    text = output or ""
+    return {"lines": text.count("\n") + 1, "chars": len(text)}
+
+
+@traced(
+    name="api.export_analysis",
+    run_type="chain",
+    process_inputs=_trace_export_inputs,
+    process_outputs=_trace_export_analysis_outputs,
+)
+def _export_analysis_traced(analysis_id: str, analysis: dict):
+    add_trace_tags("api", "export")
+    result = {"analysis_id": analysis_id, "data": analysis}
+    add_trace_metadata(
+        analysis_id=analysis_id,
+        job_id=analysis.get("job_id"),
+        file_bytes=len(json.dumps(result, default=str).encode("utf-8")),
+    )
+    return result
 
 
 @router.get("/analysis/{analysis_id}")
@@ -13,10 +56,9 @@ def export_analysis(analysis_id: str):
     if not analysis:
         raise HTTPException(status_code=404, detail="Analysis not found")
 
-    return {
-        "analysis_id": analysis_id,
-        "data": analysis
-    }
+    flow = flow_trace.for_analysis(analysis_id, analysis)
+    with flow_trace.bind(flow):
+        return _export_analysis_traced(analysis_id, analysis)
 
 
 @router.get("/python/{analysis_id}")
@@ -31,8 +73,29 @@ def export_python_code(analysis_id: str):
         raise HTTPException(status_code=404, detail="Job not found")
 
     job = get_job_data(job_id)
+    flow = flow_trace.for_analysis(analysis_id, analysis)
+    with flow_trace.bind(flow):
+        code = _build_python_export(analysis_id, analysis, job)
+
+    return Response(
+        content=code,
+        media_type="text/x-python",
+        headers={
+            "Content-Disposition": f"attachment; filename=analysis_{analysis_id[:8]}.py"
+        }
+    )
+
+
+@traced(
+    name="api.export_python",
+    run_type="chain",
+    process_inputs=_trace_export_inputs,
+    process_outputs=_trace_export_python_outputs,
+)
+def _build_python_export(analysis_id: str, analysis: dict, job: dict | None) -> str:
+    add_trace_tags("api", "export")
     filename = job.get("filename", "data.csv") if job else "data.csv"
-    
+
     eda = analysis.get("eda", {})
     
     # Generate Python code
@@ -137,13 +200,13 @@ df.to_csv('cleaned_data.csv', index=False)
 print("\\nCleaned data saved to 'cleaned_data.csv'")
 """
 
-    return Response(
-        content=code,
-        media_type="text/x-python",
-        headers={
-            "Content-Disposition": f"attachment; filename=analysis_{analysis_id[:8]}.py"
-        }
+    add_trace_metadata(
+        analysis_id=analysis_id,
+        job_id=analysis.get("job_id"),
+        lines_generated=code.count("\n") + 1,
+        file_bytes=len(code.encode("utf-8")),
     )
+    return code
 
 
 @router.get("/preview/{analysis_id}")

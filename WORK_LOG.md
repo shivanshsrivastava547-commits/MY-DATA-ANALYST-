@@ -871,3 +871,360 @@
 
 ---
 
+## Change 31 — LangSmith Observability (Tracing)
+
+**What:**
+1. Created `backend/app/core/tracing.py` — `configure_langsmith()`, `traced`, `wrap_llm_client`, `trace_stage`, `add_trace_metadata`, `add_trace_tags`, `is_langsmith_enabled()`
+2. Added `LANGSMITH_*` (and legacy `LANGCHAIN_*`) settings to `config.py` and `.env.example` / `.env` (disabled by default)
+3. Added `langsmith==0.18.0` to `requirements.txt`
+4. Wrapped the Claude client in `app/core/llm.py` with `wrap_anthropic` so every `messages.create()` becomes an LLM run
+5. Added `@traced` spans to upload, analyze, approve-cleaning, chat (+ code execution), charts, insights and connect-db endpoints, and to the Celery tasks (`process_file`, `run_eda`, `generate_charts`, `generate_insights`)
+6. Named each Claude call via `langsmith_extra={"name": ...}`
+7. Added `langsmith_tracing` to `GET /health`; removed the debug print that logged DB connection strings in `connect.py`
+
+**Why:**
+1. Tracing was requested, but the project does not actually use LangChain/LangGraph — it calls the Anthropic SDK directly. LangSmith is framework-agnostic, so wrapping the SDK + adding spans gives full traces without rewriting the pipeline
+2. One trace per story: API request → agent task → each Claude decision → cleaning-review pauses → final outputs
+3. Privacy: file uploads traced as metadata only (no bytes), DB connection strings excluded from trace inputs, chat/code payloads summarized
+4. Safe by default: tracing only activates when `LANGSMITH_TRACING=true` AND an API key is set; missing package = no-op; never breaks requests
+
+**How:**
+1. `tracing.py` reads settings / `LANGCHAIN_*` fallbacks and exports env vars once at import (`app/main.py` imports it first)
+2. `wrap_llm_client()` calls `langsmith.wrappers.wrap_anthropic(client)` (falls back to a proxy that strips `langsmith_extra` if langsmith is absent)
+3. `traced` wraps functions with `traceable`, restores the exact `inspect.signature` so FastAPI route validation is unchanged, and passes `process_inputs`/`process_outputs` redaction hooks where payloads can be large/sensitive
+4. `add_trace_metadata` / `add_trace_tags` write ids, stages, row/column counts and proposed actions onto the active run
+5. To enable: set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY=lsv2_...` in `backend/.env`, restart, and check `/health`
+6. Regional endpoints: LangSmith accounts live on regional data planes (US default `api.smith.langchain.com`, plus `eu`, `apac`, and `aws`); a valid key on the wrong region returns `403 Forbidden` on `/sessions` and `/runs/multipart`. This account's workspace is on the AWS data plane (`https://aws.api.smith.langchain.com`) and traces to the existing `my-data-analyst-local` project
+7. SDK compatibility: removed the 7 `temperature=` kwargs from `messages.create()` calls (5 in `eda_agent.py`, 2 in `insight_agent.py`) because the installed `anthropic==2.17.0` no longer accepts `temperature` and raised `TypeError` before the request was sent (Claude calls now reach the API with default sampling)
+
+---
+
+## Change 32 — Google AI Studio / Gemini API provider support
+
+**What:**
+1. Added the `google-genai==1.40.0` dependency (installed in `backend/.venv`; no pydantic upgrade required)
+2. Created `backend/app/core/gemini_adapter.py`: exposes the same `client.messages.create(model, max_tokens, system, messages, langsmith_extra=...)` surface used by every agent and translates it to `google-genai`'s `client.models.generate_content(...)`, returning an Anthropic-shaped response with `content[0].text` and `usage`
+3. Extended `app/core/llm.py`: provider-aware `get_llm_provider()`, `is_llm_configured()`, `get_llm_model()`, `get_llm_display_name()`, `llm_run_name()` and `get_llm_client()` (`get_claude_client` kept as alias). `LLM_PROVIDER=gemini` (or `google`) uses the Google AI Studio key; `anthropic` and `bedrock` continue to work unchanged
+4. Extended `app/core/tracing.py`: `wrap_llm_client(client, provider=...)` now uses `langsmith.wrappers.wrap_gemini` for Google Gen AI clients and `wrap_anthropic` for Claude; LangSmith traces Gemini calls (model, prompt, response, token usage) exactly like Claude calls
+5. Added settings `GEMINI_API_KEY` (alias `GOOGLE_API_KEY`) and `GEMINI_MODEL` (default `gemini-3.5-flash-lite`, free-tier friendly). Documented in `.env.example` and `README.md`
+6. Replaced `get_claude_client()` / `settings.ANTHROPIC_MODEL` / `"Claude: ..."` trace names at all 8 LLM call sites (`eda_agent.py` ×5, `insight_agent.py` ×2, `routers/analyze.py` ×1) with provider-neutral helpers
+7. Added `_parse_llm_json()` in `eda_agent.py` so fenced or prose-wrapped JSON replies still parse (Gemini is more likely than Claude to add a sentence around JSON)
+8. Chat endpoint now returns HTTP 429 with a friendly message on Gemini/Anthropic rate-limit/quota errors (free tier: ~15 requests/min and 500/day for Flash-Lite) and HTTP 502 on other provider failures instead of a raw 500
+9. `GET /health` now also reports `llm_provider`, `llm_model` and `llm_configured`
+10. Replaced hardcoded "Claude" UI wording in `AnalysisWorkspace.tsx` and insight status messages with provider-neutral / dynamic labels
+
+**Why:**
+1. Anthropic credits are unavailable; Google AI Studio has a free tier, so the app should run on Gemini without touching business logic
+2. Keeping the Anthropic-style `.messages.create()` surface means all prompts, cleaning logic, tracing spans and frontend flows stay identical across providers
+3. `wrap_gemini` keeps LangSmith observability intact after switching providers
+
+**How:**
+1. Set in `backend/.env`:
+   ```env
+   LLM_PROVIDER=gemini
+   GEMINI_API_KEY=your_ai_studio_key
+   GEMINI_MODEL=gemini-3.5-flash-lite
+   ```
+2. Get a free key at https://aistudio.google.com/apikey; restart `uvicorn app.main:app --reload`
+3. Verify `GET /health` shows `"llm_provider": "gemini"`, `"llm_configured": true` and `"langsmith_tracing": true`
+4. Free-tier notes: limits are per project and reset at midnight Pacific time; `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite` ≈ 15 RPM / 500 RPD, while `gemini-3.6-flash`, `gemini-3.8-flash`, `gemini-helium` ≈ 5 RPM / 20 RPD. A full analysis makes ~7 LLM calls. Check AI Studio for current limits
+5. Gemini counts thinking tokens toward `max_output_tokens`, so the adapter adds 512 tokens of headroom to avoid truncated/empty JSON replies; `thought` parts are skipped when extracting text
+
+---
+
+## Change 33 — End-to-end fixes on the ecommerce dataset (401 toast, Windows file race, multi-round cleaning)
+
+**Symptoms:**
+1. UI toast "Error loading analysis — Request failed with status code 401"
+2. LangSmith trace showed `PermissionError(13, 'Access is denied')` from `os.replace()` in `job_manager_file._save_job`, leaving an analysis stuck at "running" 8%
+3. Approving the first cleaning plan did not handle a second cleaning-review pause (outlier treatment) returned by the backend
+
+**What:**
+1. `backend/app/core/job_manager_file.py`: added a re-entrant lock around all read-modify-write operations, unique per-writer temp filenames, retry of `os.replace` on Windows sharing violations (WinError 5/32/33) with backoff, in-place fallback, and short read retries. Fixes the race between status polling and agent writes (also on OneDrive-synced folders)
+2. `backend/app/routers/analyze.py`: `POST /analyze/{id}/approve-cleaning` now returns `status: "cleaning_review"` + `cleaning_proposal` when the pipeline pauses again (e.g. outlier review) instead of always returning `"completed"`
+3. `backend/app/agents/eda_agent.py`: when resuming from an outlier-review pause, the original preprocessing summary (original rows, duplicates removed, missing cells, earlier cleaning steps, quality score) is preserved instead of being overwritten by the outlier round
+4. `data-weaver-ai/src/pages/AnalysisWorkspace.tsx`: `handleApproveCleaning` now shows the next cleaning-review round when one is returned; results are re-fetched after insights so the "first look" narrative appears without reloading; polling tolerates transient failures (5 retries); toast/chat errors show the real API `detail` (e.g. the 429 rate-limit message)
+5. `data-weaver-ai/src/hooks/useAuth.tsx` + `src/api/backend.ts`: expired JWT (24h) is detected on load and cleared; a 401 from any API call clears the stale session and redirects to `/auth` instead of showing "Error loading analysis — 401"
+6. `backend/app/main.py`: CORS allows `http://localhost:5173` and `http://127.0.0.1:5173` (plus preview ports) in addition to `FRONTEND_URL`
+
+**Verified:**
+- Full live API run on `ecommerce_customer_analytics.csv`: signup → upload → analyze → cleaning review → approve → EDA (805 → 800 rows, 5 duplicates removed, 6 numeric columns median-imputed) → 24 charts → first look + full report → preview → chat with code execution ("800 rows"). All HTTP 200
+- LangSmith trace `01a29549` contains 18 runs, all success: upload/analyze/approve/charts/insights/chat chains, 7 Gemini LLM runs (cleaning plan, category merge check, outlier assessment, first look, full report, chat reply), ~20k tokens total, no errors
+- Offline tests: concurrent job-file read/write stress (no errors, no leftover `.tmp` files), outlier review pause → resume flow with a fake LLM (preprocessing preserved), `tsc --noEmit` passes
+
+---
+
+## Change 34 — One LangSmith trace per uploaded dataset (analysis flow root)
+
+**Symptoms:**
+1. Every HTTP request created its own LangSmith trace, so a single dataset produced ~6 unrelated traces (upload, analyze, approve-cleaning, charts, insights, chat)
+2. Impossible to see the whole analysis as one tree, or to measure end-to-end latency / total tokens per dataset
+
+**What:**
+1. `backend/app/core/tracing.py`: added `start_flow_trace` (creates the root run `analysis flow — <filename>`, tags `["analysis-flow"]`), `finish_flow_trace` (single-shot finalisation, returns `False` if already finalised), `flow_context` (binds a stored root as parent via `langsmith.tracing_context`) and `_reconstruct_flow_root` (rebuilds a `RunTree` from a stored trace reference)
+2. `backend/app/core/flow.py` (new): thin helpers `start_job_flow`, `for_job`, `for_analysis`, `add_metadata`, `note`, `bind`, `finalize`; every helper is a no-op when LangSmith tracing is disabled or the flow reference is missing
+3. `backend/app/core/job_manager_file.py`: added `get_job`, `save_job_trace`, `save_analysis_trace`; `create_analysis` accepts an optional `trace` reference
+4. `backend/app/routers/upload.py`: creates the flow root right after the job is created, runs the traced upload inside `flow_trace.bind(flow)`, and finalises the root only if the upload fails
+5. `backend/app/routers/analyze.py`, `charts.py`, `insights.py`: each request re-binds the stored root (`for_job` / `for_analysis`) so all `@traced` spans and wrapped LLM calls inherit it. `analyze` stores the trace on the analysis and lazily creates a job flow for legacy analyses; non-final stages only record metadata via `note()`; fatal EDA errors finalise; `insights` (the last automatic stage) finalises with a full snapshot and persists the `finalized` flag; chat attaches as a child span without updating the root
+6. **LangSmith constraint discovered:** a run accepts exactly ONE update payload — a second `PATCH /runs/{id}` returns HTTP 409 "Duplicate run update requests". Hence the root stays open for the whole pipeline and is patched once, at insights ready (or a fatal error). Chat spans created afterwards still land in the same trace
+
+**Verified:**
+- Offline SDK test (mocked `RunTree.post`/`patch`): root stored on the job; endpoint and nested `eda.run_eda` share the root's trace id and parent chain; finalisation preserves name/start_time/tags and merges metadata; duplicate finalise is skipped; re-binding from the analysis JSON reuses the same trace; a legacy analysis without a stored trace lazily gets a root; disabled tracing is a no-op
+- Live E2E on `ecommerce_customer_analytics.csv` (analysis `de1cb3b3`, job `fcf2de7e`): all HTTP 200, 805 → 800 rows, 24 charts, 4735 insight chars, chat answered "800 rows"
+- LangSmith: one root `analysis flow — ecommerce_customer_analytics.csv` (`01a29568-d143-7fec-b389-4b5e6dcf300d`), status `success`, 24.86 s, **19 runs in a single trace, 0 errors**, no flow step outside it. Root children: `api.upload`, `api.analyze`, `api.approve_cleaning`, `api.charts`, `api.insights`, `api.chat`. Root metadata/outputs include `analysis_id`, `job_id`, `user_id`, `rows=800`, `cleaned_rows=800`, `charts_count=24`, `insights_chars=4735`, `stage=insights_ready`. Chat spans created after the root ended are still part of the same trace
+- `python -m compileall -q app` passes; `offline_test.py` (job-file stress, outlier pause/resume, preprocessing preserved) passes. Status polling and export preview remain untraced by design
+
+**Notes:**
+- Old analyses keep their separate traces (nothing is rewritten); they get a root lazily on their next request
+- No frontend changes were required
+
+---
+
+## Change 35 — EDA sub-stage spans with automatic durations
+
+**Why:**
+1. `eda.run_eda` was one opaque ~40 s span; impossible to tell whether time went to the cleaning-plan LLM, the outlier LLM, cleaning, or stats
+2. Stage-level metadata makes each decision and failure visible without changing EDA behaviour
+
+**What:**
+1. `backend/app/core/tracing.py`: `trace_stage` rewritten as a `@contextmanager` built on LangSmith `trace(...)`; it automatically adds `duration_ms` on exit and yields `None` with no I/O when tracing is disabled
+2. `backend/app/agents/eda_agent.py`: wrapped each phase in a named span — `eda.load_and_normalize`, `eda.type_scan`, `eda.apply_type_fixes`, `eda.date_scan`, `eda.apply_date_fixes`, `eda.category_scan`, `eda.apply_category_merges`, `eda.cleaning_plan_build`, `eda.apply_cleaning`, `eda.compute_stats`, `eda.outlier_scan`, `eda.compute_relationships`, `eda.save_results`
+3. Compact stage metadata: rows/columns in and out, type/date/category candidates, converted/merged columns, cleaning prompt chars, proposed vs executed steps and action counts, duplicates/rows removed, outlier column counts, numeric/categorical column counts, cleaned rows saved; parent `eda.run_eda` keeps the final summary
+
+**How:**
+1. Each wrap is just a `with trace_stage(...):` around the existing block; EDA logic unchanged (`safe_float` hoisted so every stage can use it, `ref_stats` stays in scope)
+2. Metadata is attached with `add_trace_metadata(...)`, which drops `None` values
+
+**Verified:**
+- `python -m compileall -q app` and offline pause/resume tests pass
+- Live trace: 13 `eda.*` child spans under `eda.run_eda`, each with `duration_ms`; e.g. `eda.apply_cleaning` (`actions: {drop_duplicates: 1, drop_all_missing_rows: 1}`, `duplicates_removed: 5`), `eda.compute_stats` (`rows: 785`, `columns: 19`), `eda.save_results` (`cleaned_rows: 785`)
+
+---
+
+## Change 36 — LLM call metadata, tags, and error classification
+
+**Why:**
+1. LLM spans only had names; hard to filter by provider/stage or compare prompt sizes
+2. Failed LLM calls ended silently with no indication on the parent span of which stage/provider failed or why
+
+**What:**
+1. `backend/app/core/llm.py`: `llm_trace_extra(stage, prompt_chars=None, history_turns=None, **metadata)` returns the name plus `metadata: {provider, model, stage, attempt: 1, ...}` and `tags: ["llm", provider, model, "stage:<slug>"]`
+2. `llm.py`: `classify_llm_error(exc)` returns `429_rate_limit`, `503_unavailable`, `timeout`, `401_auth`, `400_bad_request` or the exception class name; `llm_error_metadata(stage, exc)` returns `error_class`, `error_stage`, `error_message` (truncated to 300 chars)
+3. All LLM call sites (`eda_agent.py` ×5, `insight_agent.py` ×2, `analyze.py` chat ×1) pass `langsmith_extra=llm_trace_extra(...)`; each `except` attaches `llm_error_metadata(...)` to the surrounding parent span
+
+**How:**
+1. Provider/model come from the existing `get_llm_provider()` / `get_llm_model()` helpers; `llm_run_name()` is reused inside `llm_trace_extra` so existing span names (`Gemini: cleaning plan`, etc.) stay the same
+2. No retry/backoff or prompt/response behaviour changed; API keys are never included
+
+**Verified:**
+- Direct helper check returned the expected metadata/tags and classifications (`503_unavailable`, `429_rate_limit`, `timeout`)
+- Live trace: all 6 LLM runs carried provider/model/stage/attempt/prompt_chars (+ `history_turns` on chat) and tags `["llm", "gemini", "gemini-3.5-flash-lite", "stage:<slug>"]`
+- The live run hit two real Gemini 503s; the parent `eda.run_eda` and `insights.generate_insights` spans recorded `error_class: "503_unavailable"`, `error_stage`, `error_message` while existing fallbacks still completed the pipeline
+
+---
+
+## Change 37 — Charts: trimmed outputs and per-family spans
+
+**Why:**
+1. `charts.generate_charts` output embedded the full Plotly JSON of all 24 charts, producing a very large trace payload
+2. Four seconds of chart generation was a single span, hiding which chart family was slow
+
+**What:**
+1. `backend/app/agents/chart_agent.py`: `_trace_chart_agent_outputs` replaces traced outputs with `{analysis_id, charts_count, chart_types}` via `process_outputs`
+2. Per-family stages: `charts.tables`, `charts.histograms`, `charts.correlation_heatmap`, `charts.boxplots`, `charts.category_bars`, `charts.save`; each attaches a `count` of charts produced
+3. Parent `charts.generate_charts` metadata: `rows`, `columns`, `charts_generated`
+
+**How:**
+1. Only wrapped the existing chart-generation blocks; plotting code unchanged
+2. The HTTP response still returns the full `charts` list (only trace outputs are trimmed)
+
+**Verified:**
+- Live trace: `charts.generate_charts` output is now counts/types only; stage counts were tables 2 + 1, histograms 13, heatmap 1, boxplots 1, category_bars 6, save 24, with durations; the API response still contained all 24 charts
+
+---
+
+## Change 38 — Job file I/O metrics without extra spans
+
+**Why:**
+1. Job-file contention on Windows/OneDrive (lock wait, replace retries, direct-write fallback, write volume) was invisible, though it was the source of an earlier stall
+2. Status polling is high-frequency, so it must never create traces or spans
+
+**What:**
+1. `backend/app/core/tracing.py`: added `add_trace_metric(name, value, op="sum"|"max"|"last")`, which accumulates a numeric metric on the currently active run and is a no-op outside a traced run
+2. `backend/app/core/job_manager_file.py`: `_record_load` / `_record_save` instrument `job_io_loads`, `job_io_load_ms`, `job_io_load_retries`, `job_io_writes`, `job_io_save_ms`, `job_io_write_bytes`, `job_io_max_write_bytes` (max), `job_io_lock_wait_ms`, `job_io_replace_retries`, `job_io_direct_writes`
+3. Metrics attach to whichever traced run is active (an `eda.*` stage, `charts.generate_charts`, a route span); polling calls outside traces remain untraced no-ops
+
+**How:**
+1. Timings use `perf_counter` / `elapsed_ms`; write bytes are the UTF-8 length of the serialized JSON payload
+2. No new spans, no file format, locking, or concurrency behaviour change
+
+**Verified:**
+- Live trace metrics: `upload.process_file` (4 writes, 478 KB, 215 ms), `charts.generate_charts` (6 writes, 900 KB, 24.9 ms, max write 786 KB), `eda.save_results` (8 writes, 282 KB, 30 ms); lock wait 0 ms, 0 replace retries, 0 direct writes
+
+---
+
+## Change 39 — Chat context stage and prompt/code metadata
+
+**Why:**
+1. `api.chat` hid context-building cost and prompt size; trace outputs lacked the number of code blocks produced
+2. Needed chat latency/prompt-size breakdown without changing the chat behaviour
+
+**What:**
+1. `backend/app/routers/analyze.py`: `chat.build_context` span records `schema_cols`, `context_chars`, `history_turns`
+2. Parent `api.chat`: metadata `prompt_chars`, `system_prompt_chars`, `context_chars`, `history_turns`, `model`, plus `code_blocks` and `code_results` after execution; traced output adds `code_blocks`
+3. Chat LLM call uses `llm_trace_extra("chat reply", prompt_chars=..., history_turns=...)` and failure metadata (Change 36)
+
+**How:**
+1. Wrapped the existing `_build_chat_context(analysis)` call in `trace_stage` and moved metadata collection around the unchanged chat path
+
+**Verified:**
+- Live trace: `chat.build_context` (`schema_cols: 19`, `context_chars: 5783`, `duration_ms: 0.6`); `api.chat` (`prompt_chars: 7429`, `code_blocks: 0`, `code_results: 0`); chat returned 200 with the correct row count
+
+---
+
+## Change 40 — Insights prompt/save stages, metadata, and accurate source
+
+**Why:**
+1. First-look and full-report prompt construction plus two JSON saves were hidden inside one span; a ~21 KB report prompt wasn't visible
+2. `insights_source` reported `"llm"` whenever an LLM was configured, even after a failed call fell back to synthetic text
+
+**What:**
+1. `backend/app/agents/insight_agent.py`: `insights.build_prompts` spans (`prompt: "first_look"|"report"`, `prompt_chars`, `columns` / `eda_sections`) and `insights.save` spans (`field: "first_look"|"insights"`, `chars`)
+2. Parent metadata: `first_look_prompt_chars`, `report_prompt_chars`, `eda_sections`, `first_look_chars`, `report_chars`, `insights_chars`, `insights_source`
+3. `insights_source` now tracks whether the LLM report actually succeeded (`llm`) or synthetic fallback was used (`synthetic`)
+
+**How:**
+1. Only wrapped prompt construction and save blocks; prompts, parsing, and persistence unchanged
+2. Source is set per run and flipped to `synthetic` in the fallback branch
+
+**Verified:**
+- Live trace: `insights.build_prompts` ×2 (`first_look` 2201 chars, `report` 20972 chars, `eda_sections: 16`) and `insights.save` ×2 (1703 and 1032 chars)
+- The live 503 fallback exposed the old mislabel; after the fix `compileall` and offline tests pass
+
+---
+
+## Change 41 — Export analysis/python traced and flow-bound
+
+**Why:**
+1. `GET /export/analysis` and `GET /export/python` were invisible in traces despite producing large artifacts inside the dataset flow
+2. Export preview should remain untraced (noisy, cached-style GET)
+
+**What:**
+1. `backend/app/routers/export.py`: added traced `api.export_analysis` and `api.export_python` chain spans with trimmed inputs (ids/flags) and outputs (section names / line+char counts)
+2. Both routes bind the stored flow root before invoking the traced helpers; metadata includes `file_bytes` and, for Python, `lines_generated`
+3. Preview route left untouched and untraced
+
+**How:**
+1. Python code generation moved into `_build_python_export`; the route still returns the same `text/x-python` response body and headers
+
+**Verified:**
+- Live trace: `api.export_analysis` (`file_bytes: 782009`) and `api.export_python` (`lines_generated: 86`, `file_bytes: 2484`) attached under the flow root; both HTTP 200 with matching byte sizes
+
+---
+
+## Change 42 — GET /insights fallback parity
+
+**Why:**
+1. GET `/insights/{id}` generated missing insights via raw `generate_insights` instead of the traced API helper, so it lacked an `api.insights` wrapper span (and could miss the flow parent)
+
+**What:**
+1. `backend/app/routers/insights.py`: GET fallback now calls `_create_insights_traced(analysis_id)` inside `flow_trace.bind(flow)`, records the `insights` stage duration, finalizes the flow on response error/exception, and returns `response["insights"]`
+
+**How:**
+1. Reuses the exact same traced helper and finalize path as `POST /insights`
+
+**Verified:**
+- Live: `GET /insights/0a2a398c-735d-4ee3-b333-f4b376000bab` returned 200 with a report; trace shows `api.insights → insights.generate_insights → insights.build_prompts / insights.save` under the flow root, with `stage_durations.insights = 6534.8 ms`
+
+---
+
+## Change 43 — Root finalize metadata and persisted flow notes/stage durations
+
+**Why:**
+1. The flow root lacked stage timings, analysis version, and provider/model
+2. `flow_trace.note()` in `analyze.py` only updated the in-memory flow, so notes were lost when later requests reloaded the stored trace from JSON
+
+**What:**
+1. `backend/app/core/flow.py`: `note_stage_duration(flow, stage, duration_ms)` accumulates `stage_durations` in flow metadata
+2. `upload.py`, `analyze.py` (analyze and approve-cleaning), `charts.py`, `insights.py`: measure request handling with `perf_counter` / `elapsed_ms`, record `upload`, `analyze`, `approve`, `charts`, `insights` durations, and persist the flow via `save_job_trace` / `save_analysis_trace` after notes/updates (including error paths)
+3. `insights.py` root metadata adds `analysis_version: "1.0"`, `llm_provider`, `llm_model`, `llm_configured`; existing fields unchanged and the single finalize call is preserved (LangSmith allows only one run update)
+
+**How:**
+1. All values are merged into the in-memory flow metadata before the single `finalize` call, and callers persist after finalizing so the `finalized` flag survives reloads
+
+**Verified:**
+- Live trace: root status `success`, 52.86 s; metadata keys include `stage_durations = {analyze: 41645.2, charts: 4107.4, insights: 6534.8, upload: 353.7}`, `analysis_version: "1.0"`, `llm_provider: "gemini"`, `llm_model: "gemini-3.5-flash-lite"`, `llm_configured: true`, plus the original fields
+- Root children: `api.upload`, `api.analyze`, `api.charts`, `api.insights`, `api.export_analysis`, `api.export_python`, `api.dashboard`, `api.chat` — one trace of 44 runs (no `approve` in this live run because the EDA pipeline did not pause for cleaning review; the offline multi-round pause/resume test still passes and the duration is recorded whenever approve-cleaning is called)
+
+---
+
+## Change 44 — Low-noise request spans: sanitized auth and dashboard POST
+
+**Why:**
+1. Auth requests and `POST /dashboard` had no visibility, yet both are cheap to trace if privacy and payload size are controlled
+2. Deliberately kept noisy paths untraced: status polling, cached GETs, export preview, `/health`, CORS, low-level helpers
+
+**What:**
+1. `backend/app/routers/auth.py`: `auth.signup`, `auth.login`, `auth.me` traced chain spans with `process_inputs` returning `{}` and `process_outputs` returning `{"ok": True}` — emails, passwords, and JWTs are never recorded
+2. `backend/app/routers/dashboard.py`: `POST /dashboard` binds the stored flow root and calls traced `api.dashboard` with trimmed inputs/outputs and `analysis_id` / `job_id` metadata
+3. Intentionally skipped: LangSmith feedback capture (there is no thumbs/feedback UI to submit scores) and Gemini 503/429 retry-with-backoff (a behaviour change, not observability; can be a follow-up)
+
+**How:**
+1. Decorators wrap the existing route handlers; `traced(...)` preserves original signatures and response shapes are unchanged
+
+**Verified:**
+- Live LangSmith query: `auth.signup`, `auth.login`, `auth.me` runs all show `inputs: {}`, `outputs: {"ok": true}`, status `success`
+- Live flow trace: `api.dashboard` is a child of the flow root; dashboard returned 200; the flow trace has 44 runs in one trace with two provider-503 LLM errors gracefully handled (root still `success`)
+- `python -m compileall -q app`, `flow_trace_test.py`, and `offline_test.py` pass after all changes
+
+---
+
+## Change 45 — Persist applied fixes across multi-round cleaning reviews
+
+**Why:**
+1. Every review round reloaded the raw job dataframe, so type/date/category fixes approved in earlier rounds were lost as soon as a later review round resumed (the live messy-dataset run lost all 4 type conversions at the date-fix round)
+2. The pipeline can pause up to five times (type → date → category → cleaning plan → outliers), so later rounds must resume from the partially cleaned state instead of starting over
+3. Datetime columns also lose their dtype across JSON job-file round-trips (`Timestamp` → ISO string, `NaT` → `"NaT"`), so resumed runs need to re-parse them or date columns silently become text
+
+**What:**
+1. `backend/app/agents/eda_agent.py`: `_run_eda` now defines `_save_progress()`, which persists the in-progress dataframe to the job payload via `save_job_data` together with a `datetime_columns` list computed from the current dtypes
+2. `_save_progress()` is called before each review pause where state changed (`date_fix_review`, `category_fix_review`, cleaning-plan `cleaning_review`, `outlier_review`); the existing outlier save and the final save now share the top-level `save_job_data` import
+3. `eda.load_and_normalize` re-parses columns listed in `datetime_columns` with `pd.to_datetime(..., format="mixed", errors="coerce")` and records `restored_datetime_columns` in trace metadata
+
+**How:**
+1. Reuses the existing job payload shape (`filename`, `data`) already read by charts, preview, export, and chat, adding only the optional `datetime_columns` key — no new files, job manager functions, or parallel state store
+2. Date columns are derived from the dataframe dtypes at save time, so a column dropped by a cleaning step is never restored
+3. The first pause (type-fix proposal) writes nothing because no step has been applied yet; all other pauses persist once and the next round reads that same payload
+
+**Verified:**
+- Offline 5-round test on `messy_retail_orders.csv` with a fake LLM: pauses in order type_fix → date_fix → category_fix → cleaning plan → outlier; final 320 rows, 4 text columns numeric, all 3 date columns `datetime64[ns]`, categories merged to canonical values, 9 duplicates removed, outliers capped
+- Live run on `messy_retail_orders.csv` (analysis `cf5c3e48-4e25-4692-ba0f-7925f07aa117`): 5 review rounds approved in order (type 4, date 3, category 6, cleaning 17, outlier 3) and completed with 293 rows (9 duplicates + 23 rows with missing dates removed by the approved plan, 4 outlier rows removed); all 4 converted columns numeric, date columns restored to `datetime64[ns]` on rounds 4-5 (`restored_datetime_columns` in trace), categories canonicalized, 26 charts + insights + export + dashboard + chat all returned 200
+- Existing `flow_trace_test.py` and `offline_test.py` pass; `python -m compileall -q app` passes
+
+---
+
+## Change 46 — Gemini 429/503 retry with backoff and non-destructive cleaning fallback
+
+**Why:**
+1. A single Gemini 503 on the cleaning-plan call sent the pipeline into the old fallback, which dropped every row containing any missing value — the messy test dataset collapsed from 329 rows to 7
+2. The Gemini adapter had no retry for transient provider errors (the Anthropic SDK retries by default), so short 429/503 windows failed calls immediately and skipped review stages
+3. Even when no cleaning plan is available, missing cells are analyzable by the stats/charts stages, so dropping whole rows is data loss, not cleaning
+
+**What:**
+1. `backend/app/core/gemini_adapter.py`: `_generate_with_retry` retries `generate_content` up to 3 attempts total only for `429_rate_limit` and `503_unavailable` (reusing `classify_llm_error`), waiting 1.5s then 3.0s; all other errors raise on the first attempt
+2. Each retry passes a copied `langsmith_extra` with `metadata.attempt` set to the current attempt, leaving the caller's dict untouched and making failed/successful attempts distinguishable in traces
+3. `backend/app/agents/eda_agent.py`: the fallback now only removes exact duplicates and logs a `keep_missing_rows` step instead of running `dropna(how="any")`; an explicit empty approval (`approved_steps=[]`) skips the cleaning loop instead of triggering the fallback
+
+**How:**
+1. Retry lives inside the Gemini adapter because all agents (EDA decisions, insights, chat) share `GeminiMessagesClient`, so no agent call sites or provider APIs changed
+2. Backoff is `1.5 * 2**(attempt-1)` seconds and wraps only the provider call; response parsing and empty-response errors are not retried
+3. The fallback branch is guarded by `not cleaning_from_user`; `rows_with_missing_removed` stays 0, `duplicates_removed` is the count before dropping, and all existing `preprocessing_info` keys are unchanged
+
+**Verified:**
+- Offline fallback test on `messy_retail_orders.csv` with the cleaning-plan call forced to 503 after type/date/category approvals: completed with 320 rows (9 duplicates removed, 0 missing rows removed), 4 text columns numeric, 3 date columns `datetime64[ns]`, fallback steps `drop_duplicates` + `keep_missing_rows`; no-LLM run behaves the same
+- Adapter retry test: 503 → 503 → success uses 3 attempts with delays 1.5s, 3.0s; 429 → success is retried; 400 fails once; exhausted 503 raises after 3 attempts; wrapped `generate_content` sees `attempt` 1 then 2
+- Live run (analysis `cf5c3e48-4e25-4692-ba0f-7925f07aa117`): transient 503s were absorbed visibly in the trace — `type-fix decision` attempt 1 error → attempt 2 success, `category merge decision` attempts 1-2 error → attempt 3 success, `outlier assessment` attempt 1 error → attempt 2 success; the cleaning plan succeeded on attempt 1, so the fallback path was not needed
+- `multiround_test.py`, `flow_trace_test.py`, and `offline_test.py` pass; `python -m compileall -q app` passes
+
+---
+

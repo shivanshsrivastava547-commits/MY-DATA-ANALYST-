@@ -21,9 +21,13 @@ celery==5.3.6
 # AI / LLM
 openai==1.10.0
 anthropic[bedrock]>=0.39.0
+google-genai==1.40.0
 langchain==0.2.16
 langchain-community==0.2.16
 langchain-anthropic==0.1.23
+
+# Observability (LangSmith tracing)
+langsmith==0.18.0
 
 # Visualization
 plotly==5.18.0

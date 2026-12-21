@@ -9,8 +9,26 @@ import uuid
 from datetime import date, datetime, time
 from decimal import Decimal
 from app.core.config import settings
+from app.core.tracing import add_trace_metadata, add_trace_tags, traced
 
 router = APIRouter()
+
+
+def _trace_connect_inputs(inputs: dict) -> dict:
+    """Never send connection strings (they contain credentials) to LangSmith."""
+    request = inputs.get("request")
+    return {"db_type": getattr(request, "db_type", None)}
+
+
+def _trace_load_table_inputs(inputs: dict) -> dict:
+    """Only non-sensitive table metadata - connection string is excluded."""
+    request = inputs.get("request")
+    return {
+        "db_type": getattr(request, "db_type", None),
+        "table": getattr(request, "table", None),
+        "schema": getattr(request, "table_schema", None),
+        "limit": getattr(request, "limit", None),
+    }
 
 ALLOWED_PROTOCOLS = {
     "postgresql": ["postgresql://", "postgresql+psycopg2://"],
@@ -45,10 +63,13 @@ class ConnectRequest(BaseModel):
 
 
 @router.post("")
+@traced(name="api.connect_database", run_type="chain", process_inputs=_trace_connect_inputs)
 def connect_database(request: ConnectRequest):
     if not request.connection_string:
         raise HTTPException(status_code=400, detail="connection_string is required")
 
+    add_trace_tags("api", "database")
+    add_trace_metadata(db_type=request.db_type)
     try:
         conn_str = request.connection_string.strip()
         validate_connection_string(conn_str, request.db_type)
@@ -93,11 +114,13 @@ class LoadTableRequest(BaseModel):
 
 
 @router.post("/load-table")
+@traced(name="api.load_table", run_type="chain", process_inputs=_trace_load_table_inputs)
 def load_table(request: LoadTableRequest):
-    print(f"[load-table] Received request: {request}")
-    
     if not request.connection_string or not request.table:
         raise HTTPException(status_code=400, detail="connection_string and table are required")
+
+    add_trace_tags("api", "database")
+    add_trace_metadata(db_type=request.db_type, table=request.table, schema=request.table_schema, limit=request.limit)
 
     
     conn_str = request.connection_string.strip()
