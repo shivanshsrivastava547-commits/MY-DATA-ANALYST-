@@ -263,6 +263,15 @@ def save_job_dq_explanation(job_id: str, explanation: dict) -> bool:
         return True
 
 
+def save_job_metrics(job_id: str, report: dict) -> bool:
+    """Persist a deterministic metric report on the job record."""
+    with _JOBS_LOCK:
+        job = _load_job(job_id) or {}
+        job["metrics"] = report
+        _save_job(job_id, job)
+        return True
+
+
 def save_analysis_trace(analysis_id: str, trace_info: Dict[str, Any]):
     """Store the LangSmith flow-root reference on an analysis."""
     with _JOBS_LOCK:

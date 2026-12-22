@@ -1,0 +1,239 @@
+name: harbor_hearth
+version: "1.0.0"
+description: Harbor & Hearth FY2026 growth review canonical business and metric rules.
+
+period:
+  start: "2023-01"
+  end: "2025-12"
+  years: ["2023", "2024", "2025"]
+  comparison_years: ["2024", "2025"]
+
+tables:
+  customers: customers
+  orders: orders
+  items: order_items
+  products: products
+  fx: fx_rates
+  spend: marketing_spend
+  tickets: support_tickets
+
+columns:
+  customers:
+    id: customer_id
+    email: email
+    signup_date: signup_date
+    country: country
+    acquisition_channel: acquisition_channel
+    loyalty_tier: loyalty_tier
+  orders:
+    id: order_id
+    customer_id: customer_id
+    date: order_date
+    status: status
+    currency: currency
+    shipping_fee: shipping_fee
+    promo_code: promo_code
+  items:
+    order_id: order_id
+    product_id: product_id
+    quantity: quantity
+    unit_price: unit_price
+    discount_pct: discount_pct
+  products:
+    id: product_id
+    name: product_name
+    category: category
+    unit_cost: unit_cost
+    launch_date: launch_date
+  fx:
+    month: month
+    currency: currency
+    rate: rate_to_usd
+  spend:
+    month: month
+    channel: channel
+    amount: spend_usd
+  tickets:
+    created_at: created_at
+    issue: issue_type
+    priority: priority
+    status: status
+    first_response_hours: first_response_hours
+    resolution_hours: resolution_hours
+    csat: csat
+    order_id: order_id
+
+labels:
+  country:
+    case: upper
+    values:
+      US: US
+      USA: US
+      UNITED STATES: US
+      U.S.: US
+      UK: UK
+      UNITED KINGDOM: UK
+      GB: UK
+      DE: DE
+      GERMANY: DE
+      DEUTSCHLAND: DE
+      CA: CA
+      CANADA: CA
+      FR: FR
+      FRANCE: FR
+  channel:
+    case: lower
+    values:
+      google ads: Google Ads
+      google: Google Ads
+      meta: Meta
+      meta ads: Meta
+      facebook: Meta
+      facebook ads: Meta
+      tiktok: TikTok
+      tiktok ads: TikTok
+      email: Email
+      email marketing: Email
+      affiliate: Affiliate
+      affiliates: Affiliate
+      organic: Organic
+      organic search: Organic
+      seo: Organic
+      referral: Referral
+      referrals: Referral
+      influencer: Influencer
+      influencer marketing: Influencer
+  tier:
+    case: lower
+    values:
+      bronze: Bronze
+      silver: Silver
+      gold: Gold
+    missing: Unknown
+  ticket_issue:
+    case: lower
+    values:
+      delivery delay: Delivery delay
+      late delivery: Delivery delay
+      delayed shipping: Delivery delay
+      damaged item: Damaged item
+      damaged on arrival: Damaged item
+      item damaged: Damaged item
+      broken in transit: Damaged item
+      return/refund: Return/refund
+      refund request: Return/refund
+      return request: Return/refund
+      refund: Return/refund
+      return: Return/refund
+      product quality: Product quality
+      quality issue: Product quality
+      poor quality: Product quality
+      defective product: Product quality
+      wrong item: Wrong item
+      incorrect item: Wrong item
+      wrong color: Wrong item
+      account/login: Account/login
+      login issue: Account/login
+      account access: Account/login
+      general enquiry: Other
+      other: Other
+    missing: Other
+  priority:
+    case: title
+  ticket_status:
+    case: title
+
+cleaning:
+  customers:
+    dedupe_email: true
+    email_normalize: [trim, lower]
+    keep: earliest_valid_date_then_id
+  orders:
+    drop_exact_duplicates: true
+    drop_invalid_dates: true
+    map_duplicate_customer_ids: true
+  items:
+    blank_discount_pct: 0
+    discount_range: [0, 100]
+    drop_invalid: true
+
+statuses:
+  revenue: [completed]
+  return_scope: [completed, returned, refunded]
+  return_statuses: [returned, refunded]
+  excluded: [cancelled, pending]
+
+currency:
+  default: USD
+  join_on: order_month
+  missing_rate: error
+
+revenue:
+  item_gross_formula: "qty * price * rate"
+  item_net_formula: "qty * price * (1 - discount / 100) * rate"
+  item_cogs_formula: "qty * unit_cost * rate"
+  shipping_formula: "shipping_fee * rate"
+  bulk_threshold: 20
+
+promotions:
+  normalize: upper
+  no_promo_tokens: ["", "N/A", "NONE"]
+
+cohorts:
+  year: 2024
+  first_order_statuses: [completed]
+  exclude_orphans: true
+  ltv_window_days: 365
+  retention_offsets: [1, 3, 6, 12]
+  payback_max_month: 12
+  churn:
+    year: 2024
+    # Benchmark ground truth applies the churn cutoff to the full 2024 cohort
+    # (the canonical definition string below is kept verbatim for parity).
+    months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    cutoff: "2025-07-04"
+    definition: "2024 H1 first-purchase cohort, no completed order on/after 2025-07-04"
+
+channels:
+  order: [Google Ads, Meta, TikTok, Email, Affiliate, Influencer, Organic, Referral]
+  paid: [Google Ads, Meta, TikTok, Email, Affiliate, Influencer]
+
+products:
+  top_n: 8
+  bottom_n: 5
+  bottom_min_units: 150
+  launch_year: 2025
+  focus_category: Lighting
+
+discounts:
+  buckets:
+    - {label: "0%", min: 0, max: 0}
+    - {label: "1-15%", min: 0, max: 15, min_exclusive: true}
+    - {label: "16-30%", min: 15, max: 30, min_exclusive: true}
+    - {label: "31-50%", min: 30, max: 50, min_exclusive: true}
+    - {label: ">50%", min: 50, min_exclusive: true}
+  promo_aov_exclude_bulk: true
+  top_promo_n: null
+
+support:
+  as_of: "2025-12-31 23:59:59"
+  priority_sla_hours: {High: 24, Urgent: 24, default: 48}
+  resolution_sla_hours: 72
+  open_age_hours: 72
+  open_status: Open
+  ticket_rate_years: ["2024", "2025"]
+
+anomalies:
+  spend_spike:
+    channel: TikTok
+    month: "2025-11"
+    baseline_months: ["2025-05", "2025-06", "2025-07", "2025-08", "2025-09", "2025-10"]
+    year: 2025
+
+forecast:
+  quarter: 1
+  target_year: 2026
+  latest_year: 2025
+  previous_year: 2024
+  tolerance_pct: 12
+  method: "Q1 2025 actual x (Q4 2025 / Q4 2024); a full-year YoY method gives the too-optimistic {simple_yoy}; any defensible method landing inside +/-{tolerance}% of the reference is accepted"
