@@ -1,0 +1,503 @@
+{
+  "channels": {
+    "annual": {
+      "2023": {
+        "rows": [
+          {
+            "channel": "Google Ads",
+            "spend_usd": 144726.17,
+            "new_customers": 950,
+            "cac_usd": 152.34
+          },
+          {
+            "channel": "Meta",
+            "spend_usd": 121360.8,
+            "new_customers": 755,
+            "cac_usd": 160.74
+          },
+          {
+            "channel": "TikTok",
+            "spend_usd": 47851.08,
+            "new_customers": 294,
+            "cac_usd": 162.76
+          },
+          {
+            "channel": "Email",
+            "spend_usd": 9630.31,
+            "new_customers": 431,
+            "cac_usd": 22.34
+          },
+          {
+            "channel": "Affiliate",
+            "spend_usd": 30770.66,
+            "new_customers": 290,
+            "cac_usd": 106.11
+          },
+          {
+            "channel": "Influencer",
+            "spend_usd": 18458.7,
+            "new_customers": 119,
+            "cac_usd": 155.12
+          },
+          {
+            "channel": "Organic",
+            "spend_usd": 0.0,
+            "new_customers": 747,
+            "cac_usd": null
+          },
+          {
+            "channel": "Referral",
+            "spend_usd": 0.0,
+            "new_customers": 146,
+            "cac_usd": null
+          }
+        ],
+        "total_new_customers": 3732,
+        "total_spend_usd": 372797.72,
+        "blended_cac_usd": 99.89,
+        "paid_cac_usd": 131.31,
+        "paid_new_customers": 2839,
+        "paid_spend_usd": 372797.72
+      },
+      "2024": {
+        "rows": [
+          {
+            "channel": "Google Ads",
+            "spend_usd": 253988.28,
+            "new_customers": 1665,
+            "cac_usd": 152.55
+          },
+          {
+            "channel": "Meta",
+            "spend_usd": 229572.48,
+            "new_customers": 1364,
+            "cac_usd": 168.31
+          },
+          {
+            "channel": "TikTok",
+            "spend_usd": 99718.98,
+            "new_customers": 537,
+            "cac_usd": 185.7
+          },
+          {
+            "channel": "Email",
+            "spend_usd": 18382.3,
+            "new_customers": 718,
+            "cac_usd": 25.6
+          },
+          {
+            "channel": "Affiliate",
+            "spend_usd": 49515.48,
+            "new_customers": 509,
+            "cac_usd": 97.28
+          },
+          {
+            "channel": "Influencer",
+            "spend_usd": 43386.69,
+            "new_customers": 203,
+            "cac_usd": 213.73
+          },
+          {
+            "channel": "Organic",
+            "spend_usd": 0.0,
+            "new_customers": 1267,
+            "cac_usd": null
+          },
+          {
+            "channel": "Referral",
+            "spend_usd": 0.0,
+            "new_customers": 248,
+            "cac_usd": null
+          }
+        ],
+        "total_new_customers": 6511,
+        "total_spend_usd": 694564.21,
+        "blended_cac_usd": 106.68,
+        "paid_cac_usd": 139.02,
+        "paid_new_customers": 4996,
+        "paid_spend_usd": 694564.21
+      },
+      "2025": {
+        "rows": [
+          {
+            "channel": "Google Ads",
+            "spend_usd": 326340.9,
+            "new_customers": 1639,
+            "cac_usd": 199.11
+          },
+          {
+            "channel": "Meta",
+            "spend_usd": 335475.56,
+            "new_customers": 1653,
+            "cac_usd": 202.95
+          },
+          {
+            "channel": "TikTok",
+            "spend_usd": 338153.63,
+            "new_customers": 904,
+            "cac_usd": 374.06
+          },
+          {
+            "channel": "Email",
+            "spend_usd": 20766.76,
+            "new_customers": 757,
+            "cac_usd": 27.43
+          },
+          {
+            "channel": "Affiliate",
+            "spend_usd": 57656.17,
+            "new_customers": 518,
+            "cac_usd": 111.31
+          },
+          {
+            "channel": "Influencer",
+            "spend_usd": 62213.87,
+            "new_customers": 378,
+            "cac_usd": 164.59
+          },
+          {
+            "channel": "Organic",
+            "spend_usd": 0.0,
+            "new_customers": 1136,
+            "cac_usd": null
+          },
+          {
+            "channel": "Referral",
+            "spend_usd": 0.0,
+            "new_customers": 225,
+            "cac_usd": null
+          }
+        ],
+        "total_new_customers": 7210,
+        "total_spend_usd": 1140606.89,
+        "blended_cac_usd": 158.2,
+        "paid_cac_usd": 195.01,
+        "paid_new_customers": 5849,
+        "paid_spend_usd": 1140606.89
+      }
+    },
+    "cohort_2024": [
+      {
+        "channel": "Google Ads",
+        "spend_usd": 253988.28,
+        "new_customers": 1665,
+        "cac_usd": 152.55,
+        "ltv12_usd": 447.61,
+        "ltv_cac_ratio": 2.93,
+        "payback_month": 5
+      },
+      {
+        "channel": "Meta",
+        "spend_usd": 229572.48,
+        "new_customers": 1364,
+        "cac_usd": 168.31,
+        "ltv12_usd": 424.57,
+        "ltv_cac_ratio": 2.52,
+        "payback_month": 8
+      },
+      {
+        "channel": "TikTok",
+        "spend_usd": 99718.98,
+        "new_customers": 537,
+        "cac_usd": 185.7,
+        "ltv12_usd": 435.84,
+        "ltv_cac_ratio": 2.35,
+        "payback_month": 9
+      },
+      {
+        "channel": "Email",
+        "spend_usd": 18382.3,
+        "new_customers": 718,
+        "cac_usd": 25.6,
+        "ltv12_usd": 454.11,
+        "ltv_cac_ratio": 17.74,
+        "payback_month": 1
+      },
+      {
+        "channel": "Affiliate",
+        "spend_usd": 49515.48,
+        "new_customers": 509,
+        "cac_usd": 97.28,
+        "ltv12_usd": 419.99,
+        "ltv_cac_ratio": 4.32,
+        "payback_month": 3
+      },
+      {
+        "channel": "Influencer",
+        "spend_usd": 43386.69,
+        "new_customers": 203,
+        "cac_usd": 213.73,
+        "ltv12_usd": 373.04,
+        "ltv_cac_ratio": 1.75,
+        "payback_month": null
+      },
+      {
+        "channel": "Organic",
+        "spend_usd": 0.0,
+        "new_customers": 1267,
+        "cac_usd": null,
+        "ltv12_usd": 448.07,
+        "ltv_cac_ratio": null,
+        "payback_month": null
+      },
+      {
+        "channel": "Referral",
+        "spend_usd": 0.0,
+        "new_customers": 248,
+        "cac_usd": null,
+        "ltv12_usd": 436.98,
+        "ltv_cac_ratio": null,
+        "payback_month": null
+      }
+    ]
+  },
+  "retention": {
+    "quarterly_cohorts": [
+      {
+        "cohort": "2024-Q1",
+        "size": 1272,
+        "M1": 16.3,
+        "M3": 10.8,
+        "M6": 6.3,
+        "M12": 4.2
+      },
+      {
+        "cohort": "2024-Q2",
+        "size": 1454,
+        "M1": 16.4,
+        "M3": 11.9,
+        "M6": 11.1,
+        "M12": 3.1
+      },
+      {
+        "cohort": "2024-Q3",
+        "size": 1654,
+        "M1": 16.8,
+        "M3": 14.8,
+        "M6": 7.8,
+        "M12": 2.4
+      },
+      {
+        "cohort": "2024-Q4",
+        "size": 2131,
+        "M1": 19.3,
+        "M3": 11.2,
+        "M6": 6.1,
+        "M12": 6.0
+      }
+    ],
+    "overall_2024": {
+      "M1": 17.4,
+      "M3": 12.2,
+      "M6": 7.7,
+      "M12": 4.1,
+      "cohort_size": 6511
+    },
+    "repeat_rate_12m_pct": 71.2,
+    "churn_definition": "2024 H1 first-purchase cohort, no completed order on/after 2025-07-04",
+    "churn_rate_pct": 81.5,
+    "churn_cohort_size": 6511,
+    "churn_by_channel": [
+      {
+        "channel": "Google Ads",
+        "customers": 1665,
+        "churn_pct": 82.0
+      },
+      {
+        "channel": "Meta",
+        "customers": 1364,
+        "churn_pct": 81.4
+      },
+      {
+        "channel": "Organic",
+        "customers": 1267,
+        "churn_pct": 80.0
+      },
+      {
+        "channel": "Email",
+        "customers": 718,
+        "churn_pct": 80.5
+      },
+      {
+        "channel": "TikTok",
+        "customers": 537,
+        "churn_pct": 83.1
+      },
+      {
+        "channel": "Affiliate",
+        "customers": 509,
+        "churn_pct": 82.9
+      },
+      {
+        "channel": "Referral",
+        "customers": 248,
+        "churn_pct": 80.2
+      },
+      {
+        "channel": "Influencer",
+        "customers": 203,
+        "churn_pct": 83.7
+      }
+    ]
+  },
+  "products": {
+    "categories": [
+      {
+        "category": "Decor",
+        "revenue_usd": 2033925.96,
+        "units_sold": 18025,
+        "gross_margin_pct": 51.9,
+        "return_rate_pct": 10.2,
+        "revenue_share_pct": 26.1,
+        "tickets_per_1k_orders": 127.8
+      },
+      {
+        "category": "Textiles",
+        "revenue_usd": 1889210.36,
+        "units_sold": 20514,
+        "gross_margin_pct": 51.0,
+        "return_rate_pct": 10.4,
+        "revenue_share_pct": 24.3,
+        "tickets_per_1k_orders": 129.5
+      },
+      {
+        "category": "Kitchen & Dining",
+        "revenue_usd": 1790382.32,
+        "units_sold": 26456,
+        "gross_margin_pct": 55.0,
+        "return_rate_pct": 10.4,
+        "revenue_share_pct": 23.0,
+        "tickets_per_1k_orders": 126.9
+      },
+      {
+        "category": "Lighting",
+        "revenue_usd": 1174517.91,
+        "units_sold": 10827,
+        "gross_margin_pct": 54.8,
+        "return_rate_pct": 14.8,
+        "revenue_share_pct": 15.1,
+        "tickets_per_1k_orders": 226.0
+      },
+      {
+        "category": "Home Fragrance",
+        "revenue_usd": 898463.82,
+        "units_sold": 29322,
+        "gross_margin_pct": 54.5,
+        "return_rate_pct": 10.1,
+        "revenue_share_pct": 11.5,
+        "tickets_per_1k_orders": 128.7
+      }
+    ],
+    "top_products": [
+      {
+        "product_id": "P-1143",
+        "product_name": "Sage Clay Round Mirror",
+        "category": "Decor",
+        "revenue_usd": 244873.1,
+        "units": 924,
+        "margin_pct": 45.1
+      },
+      {
+        "product_id": "P-1147",
+        "product_name": "Marble Stoneware Round Mirror",
+        "category": "Decor",
+        "revenue_usd": 229164.3,
+        "units": 966,
+        "margin_pct": 50.7
+      },
+      {
+        "product_id": "P-1077",
+        "product_name": "Linen Glass Pillowcase Set",
+        "category": "Textiles",
+        "revenue_usd": 218733.93,
+        "units": 1018,
+        "margin_pct": 44.0
+      },
+      {
+        "product_id": "P-1094",
+        "product_name": "Matte Linen Sheet Set",
+        "category": "Textiles",
+        "revenue_usd": 196528.52,
+        "units": 997,
+        "margin_pct": 51.8
+      },
+      {
+        "product_id": "P-1120",
+        "product_name": "Amber Brass Floor Lamp",
+        "category": "Lighting",
+        "revenue_usd": 181141.18,
+        "units": 620,
+        "margin_pct": 54.3
+      },
+      {
+        "product_id": "P-1134",
+        "product_name": "Rustic Linen Round Mirror",
+        "category": "Decor",
+        "revenue_usd": 156768.37,
+        "units": 719,
+        "margin_pct": 56.3
+      },
+      {
+        "product_id": "P-1099",
+        "product_name": "Copper Metal Sheet Set",
+        "category": "Textiles",
+        "revenue_usd": 156754.03,
+        "units": 851,
+        "margin_pct": 47.9
+      },
+      {
+        "product_id": "P-1153",
+        "product_name": "Terracotta Bamboo Round Mirror",
+        "category": "Decor",
+        "revenue_usd": 144710.48,
+        "units": 707,
+        "margin_pct": 54.6
+      }
+    ],
+    "bottom_margin_products": [
+      {
+        "product_id": "P-1122",
+        "product_name": "Rustic Clay Fairy Lights",
+        "category": "Lighting",
+        "units": 673,
+        "margin_pct": 40.7
+      },
+      {
+        "product_id": "P-1119",
+        "product_name": "Woven Rattan String Lights",
+        "category": "Lighting",
+        "units": 503,
+        "margin_pct": 41.2
+      },
+      {
+        "product_id": "P-1002",
+        "product_name": "Woven Velvet Reed Diffuser",
+        "category": "Home Fragrance",
+        "units": 1152,
+        "margin_pct": 41.4
+      },
+      {
+        "product_id": "P-1141",
+        "product_name": "Sage Brass Round Mirror",
+        "category": "Decor",
+        "units": 854,
+        "margin_pct": 42.4
+      },
+      {
+        "product_id": "P-1027",
+        "product_name": "Terracotta Linen Room Spray",
+        "category": "Home Fragrance",
+        "units": 1197,
+        "margin_pct": 42.6
+      }
+    ],
+    "new_2025_launch_revenue_share_pct": 9.7,
+    "lighting_vs_others": {
+      "lighting_return_rate_pct": 14.8,
+      "other_categories_avg_return_rate_pct": 10.3,
+      "lighting_tickets_per_1k_orders": 226.0,
+      "other_categories_avg_tickets_per_1k_orders": 128.2,
+      "lighting_margin_pct": 54.8
+    }
+  }
+}

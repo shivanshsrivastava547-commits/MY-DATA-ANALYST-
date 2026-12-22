@@ -1,0 +1,161 @@
+product_id,product_name,category,subcategory,unit_cost,list_price,launch_date,active
+P-1001,Slate Linen Votive,Home Fragrance,Candles,7.22,22.53,2025-06-25,True
+P-1002,Woven Velvet Reed Diffuser,Home Fragrance,Diffusers,15.56,30.1,2023-08-22,True
+P-1003,Cedar Velvet Votive,Home Fragrance,Candles,16.49,50.27,2025-02-14,True
+P-1004,Handmade Ceramic Diffuser,Home Fragrance,Diffusers,23.64,57.86,2024-03-31,False
+P-1005,Frosted Cotton Diffuser,Home Fragrance,Diffusers,12.45,29.28,2024-02-16,False
+P-1006,Charcoal Brass Pillar Candle,Home Fragrance,Candles,11.4,23.4,2023-02-04,False
+P-1007,Ribbed Linen Diffuser,Home Fragrance,Diffusers,26.15,56.19,2023-09-26,True
+P-1008,Terracotta Linen Diffuser,Home Fragrance,Diffusers,22.81,59.09,2025-04-03,True
+P-1009,Marble Brass Room Spray,Home Fragrance,Room Sprays,5.27,14.27,2023-11-21,False
+P-1010,Amber Cotton Linen Spray,Home Fragrance,Room Sprays,11.58,28.27,2023-08-04,True
+P-1011,Cedar Ceramic Votive,Home Fragrance,Candles,11.24,27.7,2023-12-12,True
+P-1012,Amber Metal Diffuser,Home Fragrance,Diffusers,24.04,64.45,2024-09-20,True
+P-1013,Copper Bamboo Votive,Home Fragrance,Candles,14.47,36.21,2023-05-05,False
+P-1014,Rustic Stoneware Pillar Candle,Home Fragrance,Candles,9.66,27.2,2024-06-20,False
+P-1015,Charcoal Bamboo Room Spray,Home Fragrance,Room Sprays,11.91,23.59,2025-10-02,True
+P-1016,Cedar Cotton Votive,Home Fragrance,Candles,13.45,34.86,2022-07-21,True
+P-1017,Charcoal Stoneware Linen Spray,Home Fragrance,Room Sprays,12.15,26.33,2022-06-17,True
+P-1018,Vintage Cotton Room Spray,Home Fragrance,Room Sprays,12.24,26.42,2023-05-08,True
+P-1019,Terracotta Brass Linen Spray,Home Fragrance,Room Sprays,6.39,16.74,2022-03-06,True
+P-1020,Nordic Cotton Candle,Home Fragrance,Candles,20.27,52.31,2023-06-01,True
+P-1021,Handmade Linen Candle,Home Fragrance,Candles,13.98,38.15,2023-07-14,True
+P-1022,Slate Cotton Reed Diffuser,Home Fragrance,Diffusers,21.4,57.22,2025-04-04,True
+P-1023,Terracotta Velvet Diffuser,Home Fragrance,Diffusers,12.94,28.9,2023-09-15,True
+P-1024,Copper Linen Diffuser,Home Fragrance,Diffusers,18.98,46.37,2023-12-12,True
+P-1025,Vintage Cotton Pillar Candle,Home Fragrance,Candles,8.47,23.35,2022-05-19,True
+P-1026,Willow Linen Linen Spray,Home Fragrance,Room Sprays,8.4,21.37,2023-11-02,True
+P-1027,Terracotta Linen Room Spray,Home Fragrance,Room Sprays,13.7,26.64,2022-12-10,True
+P-1028,Handmade Linen Room Spray,Home Fragrance,Room Sprays,9.39,28.87,2023-06-08,True
+P-1029,Copper Rattan Room Spray,Home Fragrance,Room Sprays,5.44,16.15,2024-08-23,True
+P-1030,Terracotta Oak Pillar Candle,Home Fragrance,Candles,16.61,47.47,2025-02-01,True
+P-1031,Dune Ceramic Candle,Home Fragrance,Candles,18.31,51.99,2025-12-20,True
+P-1032,Handmade Metal Candle,Home Fragrance,Candles,9.58,27.43,2023-10-09,True
+P-1033,Marble Glass Room Spray,Home Fragrance,Room Sprays,8.74,23.59,2022-06-26,True
+P-1034,Ribbed Velvet Room Spray,Home Fragrance,Room Sprays,8.32,22.47,2024-02-25,True
+P-1035,Amber Rattan Linen Spray,Home Fragrance,Room Sprays,9.59,20.33,2023-04-19,True
+P-1036,Willow Clay Reed Diffuser,Home Fragrance,Diffusers,28.83,60.06,2023-12-08,True
+P-1037,Linen Clay Reed Diffuser,Home Fragrance,Diffusers,16.26,43.13,2022-01-16,True
+P-1038,Ribbed Linen Room Spray,Home Fragrance,Room Sprays,8.63,24.27,2024-08-04,True
+P-1039,Cedar Ceramic Candle,Home Fragrance,Candles,16.05,35.96,2022-03-26,True
+P-1040,Woven Linen Utensil Set,Kitchen & Dining,Serveware,20.0,56.4,2022-06-27,True
+P-1041,Oak Stoneware Carafe,Kitchen & Dining,Drinkware,12.33,36.28,2023-03-19,True
+P-1042,Charcoal Metal Tray,Kitchen & Dining,Serveware,29.21,61.29,2025-07-25,True
+P-1043,Linen Linen Carafe,Kitchen & Dining,Drinkware,18.01,38.78,2023-10-21,True
+P-1044,Nordic Cotton Tray,Kitchen & Dining,Serveware,22.87,55.14,2023-06-06,True
+P-1045,Cedar Rattan Platter,Kitchen & Dining,Serveware,49.67,138.68,2022-11-28,True
+P-1046,Linen Metal Serving Bowl,Kitchen & Dining,Dinnerware,26.1,58.92,2024-01-25,False
+P-1047,Willow Rattan Tray,Kitchen & Dining,Serveware,37.56,113.77,2022-08-14,True
+P-1048,Honey Clay Plate Set,Kitchen & Dining,Dinnerware,53.26,119.99,2024-11-07,True
+P-1049,Charcoal Velvet Carafe,Kitchen & Dining,Drinkware,9.69,29.16,2022-05-14,True
+P-1050,Stone Brass Mug,Kitchen & Dining,Drinkware,14.37,33.2,2023-11-25,True
+P-1051,Woven Velvet Plate Set,Kitchen & Dining,Dinnerware,19.83,59.93,2023-02-02,True
+P-1052,Vintage Brass Platter,Kitchen & Dining,Serveware,49.82,120.82,2022-10-17,True
+P-1053,Frosted Brass Utensil Set,Kitchen & Dining,Serveware,51.36,107.1,2022-04-15,True
+P-1054,Honey Bamboo Dinner Plate,Kitchen & Dining,Dinnerware,22.65,61.74,2022-04-13,True
+P-1055,Matte Clay Tray,Kitchen & Dining,Serveware,18.81,44.44,2024-04-06,True
+P-1056,Marble Clay Tray,Kitchen & Dining,Serveware,63.1,123.14,2025-02-08,False
+P-1057,Marble Velvet Serving Bowl,Kitchen & Dining,Dinnerware,49.48,102.45,2022-10-24,False
+P-1058,Coastal Velvet Tray,Kitchen & Dining,Serveware,57.74,127.6,2022-04-16,True
+P-1059,Frosted Clay Dinner Plate,Kitchen & Dining,Dinnerware,14.79,43.23,2024-12-15,True
+P-1060,Sage Stoneware Mug,Kitchen & Dining,Drinkware,12.26,32.85,2023-07-08,True
+P-1061,Dune Glass Tray,Kitchen & Dining,Serveware,70.43,139.63,2025-08-19,True
+P-1062,Honey Brass Platter,Kitchen & Dining,Serveware,39.08,94.9,2022-06-17,True
+P-1063,Terracotta Bamboo Dinner Plate,Kitchen & Dining,Dinnerware,28.62,66.21,2023-11-13,True
+P-1064,Coastal Rattan Plate Set,Kitchen & Dining,Dinnerware,15.4,39.58,2023-04-09,True
+P-1065,Sage Clay Dinner Plate,Kitchen & Dining,Dinnerware,30.79,59.5,2023-12-03,True
+P-1066,Ivory Bamboo Platter,Kitchen & Dining,Serveware,44.45,125.92,2023-05-31,True
+P-1067,Marble Rattan Tray,Kitchen & Dining,Serveware,58.71,114.97,2025-03-10,True
+P-1068,Amber Velvet Glass Set,Kitchen & Dining,Drinkware,10.91,27.7,2024-12-22,True
+P-1069,Slate Velvet Carafe,Kitchen & Dining,Drinkware,9.14,24.1,2025-06-01,False
+P-1070,Terracotta Clay Platter,Kitchen & Dining,Serveware,19.69,39.56,2024-12-06,True
+P-1071,Cedar Velvet Glass Set,Kitchen & Dining,Drinkware,7.43,16.57,2023-01-06,True
+P-1072,Matte Glass Platter,Kitchen & Dining,Serveware,41.98,120.96,2022-08-16,True
+P-1073,Coastal Linen Bowl,Kitchen & Dining,Dinnerware,25.17,57.46,2023-02-06,True
+P-1074,Amber Clay Platter,Kitchen & Dining,Serveware,37.34,72.76,2024-06-18,False
+P-1075,Cedar Bamboo Cushion Cover,Textiles,Cushions,27.46,74.29,2023-08-30,True
+P-1076,Charcoal Brass Cushion,Textiles,Cushions,28.78,66.65,2022-10-01,True
+P-1077,Linen Glass Pillowcase Set,Textiles,Bedding,115.48,225.74,2022-03-25,True
+P-1078,Willow Velvet Sheet Set,Textiles,Bedding,117.56,240.79,2024-05-05,False
+P-1079,Marble Rattan Duvet Cover,Textiles,Bedding,59.7,132.96,2022-08-10,True
+P-1080,Marble Ceramic Duvet Cover,Textiles,Bedding,65.78,133.1,2024-12-06,True
+P-1081,Willow Cotton Wool Throw,Textiles,Throws,57.73,112.41,2022-01-22,True
+P-1082,Ivory Velvet Wool Throw,Textiles,Throws,49.24,96.47,2023-12-26,True
+P-1083,Ribbed Bamboo Pillowcase Set,Textiles,Bedding,38.03,83.3,2024-06-22,True
+P-1084,Rustic Cotton Wool Throw,Textiles,Throws,31.74,92.61,2025-12-04,True
+P-1085,Willow Rattan Throw Blanket,Textiles,Throws,43.5,92.49,2022-08-22,True
+P-1086,Frosted Brass Cushion Cover,Textiles,Cushions,28.2,63.89,2024-04-28,True
+P-1087,Dune Cotton Cushion Cover,Textiles,Cushions,20.13,61.8,2022-01-22,True
+P-1088,Rustic Clay Sheet Set,Textiles,Bedding,34.79,94.34,2023-02-11,False
+P-1089,Terracotta Linen Cushion Cover,Textiles,Cushions,19.09,42.2,2022-12-15,True
+P-1090,Frosted Linen Wool Throw,Textiles,Throws,35.89,84.98,2022-10-17,True
+P-1091,Matte Brass Sheet Set,Textiles,Bedding,93.32,202.85,2025-06-24,False
+P-1092,Amber Oak Wool Throw,Textiles,Throws,33.23,86.76,2023-12-18,True
+P-1093,Dune Brass Wool Throw,Textiles,Throws,25.8,62.25,2023-10-27,True
+P-1094,Matte Linen Sheet Set,Textiles,Bedding,91.54,215.18,2023-06-14,True
+P-1095,Dune Bamboo Cushion,Textiles,Cushions,26.0,70.64,2022-01-15,True
+P-1096,Rustic Velvet Cushion Cover,Textiles,Cushions,19.68,56.85,2022-05-15,False
+P-1097,Slate Clay Throw Blanket,Textiles,Throws,34.58,83.09,2023-01-01,False
+P-1098,Sage Oak Pillowcase Set,Textiles,Bedding,88.25,251.15,2025-12-23,True
+P-1099,Copper Metal Sheet Set,Textiles,Bedding,92.66,197.75,2023-08-09,True
+P-1100,Copper Metal Duvet Cover,Textiles,Bedding,42.2,89.57,2025-10-09,False
+P-1101,Minimal Cotton Cushion Cover,Textiles,Cushions,16.16,43.45,2022-10-05,True
+P-1102,Dune Rattan Cushion,Textiles,Cushions,11.58,29.26,2022-03-16,True
+P-1103,Handmade Linen Cushion,Textiles,Cushions,24.83,49.29,2022-06-14,False
+P-1104,Oak Stoneware Cushion Cover,Textiles,Cushions,35.18,69.89,2023-10-13,True
+P-1105,Terracotta Glass Throw Blanket,Textiles,Throws,31.15,89.66,2022-09-02,True
+P-1106,Handmade Ceramic String Lights,Lighting,String Lights,13.8,41.01,2024-11-03,True
+P-1107,Willow Linen Desk Lamp,Lighting,Table Lamps,78.06,171.32,2023-07-28,True
+P-1108,Woven Velvet String Lights,Lighting,String Lights,20.38,40.75,2023-05-18,False
+P-1109,Charcoal Ceramic Fairy Lights,Lighting,String Lights,11.11,26.11,2024-10-13,True
+P-1110,Rustic Clay Table Lamp,Lighting,Table Lamps,33.41,72.91,2023-07-01,True
+P-1111,Stone Linen Desk Lamp,Lighting,Table Lamps,64.43,190.22,2022-06-08,True
+P-1112,Oak Velvet Arc Lamp,Lighting,Floor Lamps,113.6,254.4,2022-09-18,False
+P-1113,Stone Ceramic String Lights,Lighting,String Lights,11.29,32.21,2023-07-17,False
+P-1114,Linen Linen Floor Lamp,Lighting,Floor Lamps,80.48,211.4,2022-04-22,True
+P-1115,Willow Ceramic String Lights,Lighting,String Lights,13.43,26.11,2022-12-30,True
+P-1116,Nordic Stoneware String Lights,Lighting,String Lights,17.64,40.84,2024-09-22,True
+P-1117,Dune Oak Floor Lamp,Lighting,Floor Lamps,115.1,276.22,2025-02-12,True
+P-1118,Sage Stoneware Desk Lamp,Lighting,Table Lamps,68.29,149.08,2023-08-30,True
+P-1119,Woven Rattan String Lights,Lighting,String Lights,10.69,20.71,2024-02-10,True
+P-1120,Amber Brass Floor Lamp,Lighting,Floor Lamps,129.35,311.16,2022-09-07,True
+P-1121,Terracotta Bamboo String Lights,Lighting,String Lights,10.77,23.08,2022-04-20,True
+P-1122,Rustic Clay Fairy Lights,Lighting,String Lights,21.28,41.46,2023-10-11,True
+P-1123,Oak Glass Desk Lamp,Lighting,Table Lamps,69.6,192.97,2024-12-05,True
+P-1124,Terracotta Rattan String Lights,Lighting,String Lights,17.26,35.28,2025-08-06,True
+P-1125,Dune Oak Table Lamp,Lighting,Table Lamps,28.04,61.17,2024-03-07,False
+P-1126,Oak Clay String Lights,Lighting,String Lights,9.9,26.08,2023-03-18,True
+P-1127,Minimal Stoneware Desk Lamp,Lighting,Table Lamps,57.98,137.1,2025-04-12,True
+P-1128,Honey Brass Arc Lamp,Lighting,Floor Lamps,78.54,183.72,2025-10-20,True
+P-1129,Charcoal Clay Table Lamp,Lighting,Table Lamps,58.04,132.17,2023-03-05,True
+P-1130,Copper Clay Fairy Lights,Lighting,String Lights,17.11,41.71,2023-06-14,True
+P-1131,Oak Clay Floor Lamp,Lighting,Floor Lamps,55.91,173.72,2022-05-01,True
+P-1132,Oak Clay Picture Frame,Decor,Frames,29.4,58.83,2022-05-09,True
+P-1133,Willow Cotton Wall Mirror,Decor,Mirrors,69.65,181.86,2025-01-28,False
+P-1134,Rustic Linen Round Mirror,Decor,Mirrors,92.37,232.43,2023-10-10,True
+P-1135,Rustic Cotton Round Mirror,Decor,Mirrors,88.76,238.99,2024-09-30,False
+P-1136,Ribbed Bamboo Bud Vase,Decor,Vases,27.57,70.74,2025-01-06,True
+P-1137,Amber Ceramic Photo Frame,Decor,Frames,18.68,52.55,2024-01-22,True
+P-1138,Frosted Velvet Wall Mirror,Decor,Mirrors,43.58,106.93,2022-08-25,True
+P-1139,Amber Velvet Vase,Decor,Vases,34.69,70.01,2024-12-30,True
+P-1140,Willow Cotton Photo Frame,Decor,Frames,17.29,46.59,2022-07-05,False
+P-1141,Sage Brass Round Mirror,Decor,Mirrors,50.45,97.73,2023-09-21,True
+P-1142,Oak Velvet Picture Frame,Decor,Frames,21.22,50.26,2025-07-24,True
+P-1143,Sage Clay Round Mirror,Decor,Mirrors,139.02,278.53,2022-08-10,True
+P-1144,Linen Clay Wall Mirror,Decor,Mirrors,59.19,145.2,2024-05-04,True
+P-1145,Oak Rattan Round Mirror,Decor,Mirrors,80.18,164.99,2023-12-25,True
+P-1146,Stone Stoneware Wall Mirror,Decor,Mirrors,130.05,263.84,2024-08-29,True
+P-1147,Marble Stoneware Round Mirror,Decor,Mirrors,112.47,252.28,2022-11-28,True
+P-1148,Nordic Clay Photo Frame,Decor,Frames,19.24,58.53,2023-10-29,False
+P-1149,Cedar Stoneware Vase,Decor,Vases,21.26,47.7,2023-11-19,True
+P-1150,Stone Clay Wall Mirror,Decor,Mirrors,111.24,234.02,2025-09-05,True
+P-1151,Ivory Clay Wall Mirror,Decor,Mirrors,92.85,265.06,2024-06-24,True
+P-1152,Rustic Velvet Wall Mirror,Decor,Mirrors,60.22,177.65,2025-02-15,True
+P-1153,Terracotta Bamboo Round Mirror,Decor,Mirrors,89.2,216.48,2023-12-28,True
+P-1154,Slate Oak Bud Vase,Decor,Vases,28.85,62.9,2023-04-01,True
+P-1155,Copper Glass Photo Frame,Decor,Frames,17.85,40.87,2022-05-08,True
+P-1156,Minimal Brass Vase,Decor,Vases,30.54,58.76,2023-12-21,True
+P-1157,Linen Velvet Vase,Decor,Vases,12.22,28.03,2023-11-09,True
+P-1158,Dune Metal Picture Frame,Decor,Frames,25.67,51.99,2023-10-19,True
+P-1159,Frosted Rattan Bud Vase,Decor,Vases,18.0,46.87,2022-06-18,True
+P-1160,Copper Cotton Wall Mirror,Decor,Mirrors,23.53,72.36,2023-10-20,True

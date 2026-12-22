@@ -1,0 +1,6 @@
+# Re-include the benchmark CSVs (root .gitignore ignores *.csv)
+!data/*.csv
+
+# Regenerable intermediates / caches
+*.pkl
+__pycache__/

@@ -1,0 +1,337 @@
+{
+  "dq": {
+    "customers": {
+      "rows": 24270,
+      "duplicate_rows": 826,
+      "unique_customers": 23444,
+      "duplicate_share_pct": 3.4,
+      "invalid_signup_dates": 45,
+      "raw_country_values": 15,
+      "canonical_countries": 5,
+      "raw_channel_values": 26,
+      "canonical_channels": 8,
+      "raw_tier_values": 6,
+      "missing_tier": 1727,
+      "missing_age": 1214,
+      "sentinel_age_999": 96,
+      "sentinel_age_0": 44
+    },
+    "orders": {
+      "rows": 44176,
+      "exact_duplicate_rows": 150,
+      "unique_orders": 43991,
+      "invalid_order_dates": 35,
+      "orphan_orders": 528,
+      "orphan_share_pct": 1.2,
+      "blank_currency": 5,
+      "blank_shipping_fee": 19,
+      "currency_mix": {
+        "USD": 24227,
+        "GBP": 7883,
+        "EUR": 7473,
+        "CAD": 4408
+      },
+      "status_mix": {
+        "completed": 36808,
+        "returned": 3068,
+        "cancelled": 1759,
+        "refunded": 1270,
+        "pending": 1086
+      }
+    },
+    "items": {
+      "rows": 83694,
+      "invalid_rows": 43,
+      "nonpositive_or_blank_qty": 22,
+      "zero_or_blank_price": 15,
+      "unknown_product": 6,
+      "blank_discount": 10
+    },
+    "tickets": {
+      "rows": 5905,
+      "invalid_created_at": 6,
+      "missing_resolution_hours": 417,
+      "missing_csat": 2709
+    },
+    "products": {
+      "rows": 160,
+      "inactive": 26
+    },
+    "fx_rows": 144,
+    "spend_rows": 216
+  },
+  "revenue": {
+    "monthly": [
+      {
+        "month": "2023-01",
+        "revenue_usd": 31329.65,
+        "orders": 144,
+        "aov": 217.57
+      },
+      {
+        "month": "2023-02",
+        "revenue_usd": 69871.18,
+        "orders": 237,
+        "aov": 294.82
+      },
+      {
+        "month": "2023-03",
+        "revenue_usd": 80414.53,
+        "orders": 343,
+        "aov": 234.44
+      },
+      {
+        "month": "2023-04",
+        "revenue_usd": 86866.92,
+        "orders": 370,
+        "aov": 234.78
+      },
+      {
+        "month": "2023-05",
+        "revenue_usd": 105873.7,
+        "orders": 428,
+        "aov": 247.37
+      },
+      {
+        "month": "2023-06",
+        "revenue_usd": 112615.46,
+        "orders": 498,
+        "aov": 226.14
+      },
+      {
+        "month": "2023-07",
+        "revenue_usd": 121777.73,
+        "orders": 528,
+        "aov": 230.64
+      },
+      {
+        "month": "2023-08",
+        "revenue_usd": 127906.7,
+        "orders": 568,
+        "aov": 225.19
+      },
+      {
+        "month": "2023-09",
+        "revenue_usd": 141317.99,
+        "orders": 643,
+        "aov": 219.78
+      },
+      {
+        "month": "2023-10",
+        "revenue_usd": 155901.17,
+        "orders": 691,
+        "aov": 225.62
+      },
+      {
+        "month": "2023-11",
+        "revenue_usd": 151091.81,
+        "orders": 809,
+        "aov": 186.76
+      },
+      {
+        "month": "2023-12",
+        "revenue_usd": 211235.9,
+        "orders": 1078,
+        "aov": 195.95
+      },
+      {
+        "month": "2024-01",
+        "revenue_usd": 156731.52,
+        "orders": 816,
+        "aov": 192.07
+      },
+      {
+        "month": "2024-02",
+        "revenue_usd": 180805.54,
+        "orders": 796,
+        "aov": 227.14
+      },
+      {
+        "month": "2024-03",
+        "revenue_usd": 191320.33,
+        "orders": 923,
+        "aov": 207.28
+      },
+      {
+        "month": "2024-04",
+        "revenue_usd": 192583.21,
+        "orders": 902,
+        "aov": 213.51
+      },
+      {
+        "month": "2024-05",
+        "revenue_usd": 211078.24,
+        "orders": 986,
+        "aov": 214.08
+      },
+      {
+        "month": "2024-06",
+        "revenue_usd": 201248.27,
+        "orders": 940,
+        "aov": 214.09
+      },
+      {
+        "month": "2024-07",
+        "revenue_usd": 218251.45,
+        "orders": 1044,
+        "aov": 209.05
+      },
+      {
+        "month": "2024-08",
+        "revenue_usd": 234210.95,
+        "orders": 1089,
+        "aov": 215.07
+      },
+      {
+        "month": "2024-09",
+        "revenue_usd": 235668.72,
+        "orders": 1068,
+        "aov": 220.66
+      },
+      {
+        "month": "2024-10",
+        "revenue_usd": 236283.21,
+        "orders": 1167,
+        "aov": 202.47
+      },
+      {
+        "month": "2024-11",
+        "revenue_usd": 319020.47,
+        "orders": 1628,
+        "aov": 195.96
+      },
+      {
+        "month": "2024-12",
+        "revenue_usd": 435790.39,
+        "orders": 2132,
+        "aov": 204.4
+      },
+      {
+        "month": "2025-01",
+        "revenue_usd": 315229.18,
+        "orders": 1436,
+        "aov": 219.52
+      },
+      {
+        "month": "2025-02",
+        "revenue_usd": 288471.5,
+        "orders": 1355,
+        "aov": 212.89
+      },
+      {
+        "month": "2025-03",
+        "revenue_usd": 352704.73,
+        "orders": 1561,
+        "aov": 225.95
+      },
+      {
+        "month": "2025-04",
+        "revenue_usd": 309683.93,
+        "orders": 1432,
+        "aov": 216.26
+      },
+      {
+        "month": "2025-05",
+        "revenue_usd": 320971.0,
+        "orders": 1459,
+        "aov": 219.99
+      },
+      {
+        "month": "2025-06",
+        "revenue_usd": 322481.11,
+        "orders": 1395,
+        "aov": 231.17
+      },
+      {
+        "month": "2025-07",
+        "revenue_usd": 281318.83,
+        "orders": 1325,
+        "aov": 212.32
+      },
+      {
+        "month": "2025-08",
+        "revenue_usd": 267455.15,
+        "orders": 1234,
+        "aov": 216.74
+      },
+      {
+        "month": "2025-09",
+        "revenue_usd": 231175.13,
+        "orders": 1065,
+        "aov": 217.07
+      },
+      {
+        "month": "2025-10",
+        "revenue_usd": 254385.33,
+        "orders": 1161,
+        "aov": 219.11
+      },
+      {
+        "month": "2025-11",
+        "revenue_usd": 330816.62,
+        "orders": 1570,
+        "aov": 210.71
+      },
+      {
+        "month": "2025-12",
+        "revenue_usd": 413441.88,
+        "orders": 1987,
+        "aov": 208.07
+      }
+    ],
+    "annual": {
+      "2023": {
+        "revenue_usd": 1396202.74,
+        "orders": 6337,
+        "aov": 220.33
+      },
+      "2024": {
+        "revenue_usd": 2812992.28,
+        "orders": 13491,
+        "aov": 208.51
+      },
+      "2025": {
+        "revenue_usd": 3688134.4,
+        "orders": 16980,
+        "aov": 217.2
+      },
+      "yoy_2024_pct": 101.5,
+      "yoy_2025_pct": 31.1
+    },
+    "halves": {
+      "2024_H1": 1133767.1,
+      "2024_H2": 1679225.19,
+      "2025_H1": 1909541.46,
+      "2025_H2": 1778592.94,
+      "h2_2025_vs_h2_2024_pct": 5.9,
+      "h1_2025_vs_h1_2024_pct": 68.4,
+      "q4_share_2024_pct": 35.2,
+      "q4_share_2025_pct": 27.1
+    },
+    "completed_orders": 36808,
+    "aov_usd": 214.55,
+    "return_refund_rate_pct": 10.5,
+    "returned_orders": 3068,
+    "refunded_orders": 1270,
+    "cancelled_orders": 1759,
+    "pending_orders": 1086,
+    "bulk_orders": 88,
+    "bulk_revenue_usd": 373327.07,
+    "bulk_revenue_share_pct": 4.7,
+    "bulk_avg_order_value": 4242.35,
+    "top_months": [
+      {
+        "month": "2024-12",
+        "revenue_usd": 435790.39
+      },
+      {
+        "month": "2025-12",
+        "revenue_usd": 413441.88
+      },
+      {
+        "month": "2025-03",
+        "revenue_usd": 352704.73
+      }
+    ]
+  }
+}
