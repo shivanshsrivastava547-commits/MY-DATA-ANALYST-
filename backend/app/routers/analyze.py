@@ -17,13 +17,13 @@ from app.core.llm import (
     llm_trace_extra,
 )
 from app.core import flow as flow_trace
+from app.core.dq_engine import load_job_tables
+from app.core.sandbox_runner import run_code
 from app.core.tracing import add_trace_metadata, add_trace_tags, elapsed_ms, trace_stage, traced
 from typing import Any
 from time import perf_counter
 import uuid
 import re
-import pandas as pd
-import numpy as np
 
 router = APIRouter()
 
@@ -240,55 +240,69 @@ def _build_chat_context(analysis: dict) -> str:
     return "\n\n".join(parts)
 
 
-def _load_analysis_df(analysis: dict):
+def _load_analysis_tables(analysis: dict):
     job_id = analysis.get("job_id")
     if not job_id:
-        return None
-    job = get_job_data(job_id)
-    if not job or "data" not in job:
-        return None
-    if isinstance(job["data"], dict):
-        return pd.DataFrame.from_dict(job["data"])
-    return pd.DataFrame(job["data"])
+        return {}, None
+    job_data = get_job_data(job_id)
+    if not job_data:
+        return {}, None
+    tables = load_job_tables(job_data)
+    if not tables:
+        return {}, None
+    primary = job_data.get("primary_table")
+    if primary not in tables:
+        primary = None
+        registry = job_data.get("tables")
+        if isinstance(registry, dict):
+            for name, meta in registry.items():
+                if isinstance(meta, dict) and meta.get("primary") and name in tables:
+                    primary = name
+                    break
+    if primary not in tables:
+        primary = next(iter(tables))
+    return tables, primary
+
+
+def _load_analysis_df(analysis: dict):
+    tables, primary = _load_analysis_tables(analysis)
+    return tables.get(primary) if tables else None
+
+
+def _trace_code_output(output: dict) -> dict:
+    meta = output.get("meta") or {}
+    return {
+        "type": output.get("type"),
+        "rows": len(output["rows"]) if output.get("rows") is not None else None,
+        "columns": output.get("columns"),
+        "runner": meta.get("runner"),
+        "duration_ms": meta.get("duration_ms"),
+    }
 
 
 @traced(
     name="chat.execute_code",
     run_type="tool",
     process_inputs=lambda inputs: {"code": inputs.get("code")},
-    process_outputs=lambda output: {
-        "type": output.get("type"),
-        "rows": len(output["rows"]) if output.get("rows") is not None else None,
-        "columns": output.get("columns"),
-    },
+    process_outputs=_trace_code_output,
 )
-def _execute_code(code: str, df: pd.DataFrame) -> dict:
-    allowed_builtins = {
-        "len": len, "range": range, "int": int, "float": float,
-        "str": str, "list": list, "dict": dict, "tuple": tuple,
-        "sorted": sorted, "round": round, "abs": abs, "sum": sum,
-        "min": min, "max": max, "enumerate": enumerate, "zip": zip,
-        "True": True, "False": False, "None": None, "print": lambda *a: None,
-    }
-    namespace = {"pd": pd, "np": np, "df": df.copy(), "__builtins__": allowed_builtins}
+def _execute_code(
+    code: str,
+    tables: Any,
+    primary: str | None = None,
+    timeout_s: float | None = None,
+    memory_mb: int | None = None,
+) -> dict:
     try:
-        exec(code, namespace)
-    except Exception as e:
-        return {"type": "error", "value": str(e)}
-
-    result = namespace.get("result")
-    if result is None:
-        return {"type": "none", "value": "Code ran but no `result` variable was set."}
-    if isinstance(result, pd.DataFrame):
-        if len(result) > 50:
-            result = result.head(50)
-        return {"type": "table", "columns": list(result.columns), "rows": result.values.tolist()}
-    if isinstance(result, pd.Series):
-        result = result.head(50)
-        return {"type": "table", "columns": [result.name or "value"], "rows": [[v] for v in result.tolist()]}
-    if isinstance(result, (int, float, np.integer, np.floating)):
-        return {"type": "number", "value": float(result)}
-    return {"type": "text", "value": str(result)[:2000]}
+        return run_code(
+            code,
+            tables,
+            primary=primary,
+            timeout_s=settings.SANDBOX_TIMEOUT_SECONDS if timeout_s is None else timeout_s,
+            memory_mb=settings.SANDBOX_MEMORY_MB if memory_mb is None else memory_mb,
+        )
+    except Exception as exc:
+        return {"type": "error", "value": f"Sandbox error: {exc}"}
 
 
 def _extract_code_blocks(text: str) -> list[str]:
@@ -339,7 +353,8 @@ async def _chat_traced(analysis_id: str, request: ChatRequest, analysis: dict):
 Rules:
 - Answer based on the analysis data above. Be specific — reference actual column names, values, and numbers.
 - When the user asks a question that needs computation (groupby, filter, aggregation, comparison), write pandas code in a ```python block.
-- In your code, `df` is the cleaned DataFrame. Use `pd` and `np` as needed.
+- In your code, `df` is the primary cleaned DataFrame (read-only — use `df.copy()` before modifying it). For multi-table datasets, `tables` is a read-only dict mapping table name to DataFrame. Use `pd` and `np` as needed.
+- Only pandas, numpy and selected safe standard modules (math, statistics, datetime, re, json, collections, itertools, functools, decimal, fractions, random, string, csv, io) can be imported. There is no network, filesystem, or subprocess access.
 - Always store your final answer in a variable called `result` — this is what gets returned to the user.
 - `result` can be: a number, a string, a DataFrame, or a Series.
 - Keep DataFrames small (top 20-30 rows). Use .head(), .nlargest(), .nsmallest().
@@ -396,12 +411,16 @@ Ambiguity handling:
     code_results = []
 
     if code_blocks:
-        df = _load_analysis_df(analysis)
-        if df is not None:
+        tables, primary = _load_analysis_tables(analysis)
+        if tables:
             for code in code_blocks:
-                code_results.append(_execute_code(code, df))
+                code_results.append(_execute_code(code, tables, primary=primary))
 
-    add_trace_metadata(code_blocks=len(code_blocks), code_results=len(code_results))
+    add_trace_metadata(
+        code_blocks=len(code_blocks),
+        code_results=len(code_results),
+        code_errors=sum(1 for item in code_results if item.get("type") == "error"),
+    )
     return {"reply": reply_text, "code_results": code_results}
 
 

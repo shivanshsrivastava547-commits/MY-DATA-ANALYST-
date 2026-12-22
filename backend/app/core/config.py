@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379"
     UPLOAD_DIR: str = "./uploads"
 
+    # Sandboxed code execution (chat pandas runner)
+    SANDBOX_TIMEOUT_SECONDS: int = 10
+    SANDBOX_MEMORY_MB: int = 512
+
     class Config:
         env_file = ".env"
         case_sensitive = False  
