@@ -21,6 +21,7 @@ from typing import Any
 import pandas as pd
 
 from app.core.dq_engine import load_job_tables
+from app.core.forecast import build_forecast_section
 
 RULES_DIR = Path(__file__).resolve().parents[1] / "rules"
 DEFAULT_RULESET = "harbor_hearth"
@@ -1522,6 +1523,29 @@ class _Engine:
             tolerance=f"{tolerance:g}",
         )
         quarter_key = f"q{quarter}_{target_year}"
+
+        raw_timeseries = build_forecast_section(
+            self.monthly_raw, target_year=target_year, quarter=quarter
+        )
+
+        def trace_node(node: Any, path: str) -> Any:
+            if isinstance(node, dict):
+                return {
+                    str(key): trace_node(value, f"{path}.{key}")
+                    for key, value in node.items()
+                }
+            if isinstance(node, list):
+                return [
+                    trace_node(value, f"{path}[{index}]")
+                    for index, value in enumerate(node)
+                ]
+            if isinstance(node, bool) or node is None or isinstance(node, str):
+                return node
+            if isinstance(node, (int, float)):
+                return n(node, "forecast.timeseries", f"forecast module {path}")
+            return node
+
+        timeseries = trace_node(raw_timeseries, "forecast.timeseries")
         return {
             f"q{quarter}_{latest_year}_actual_usd": n(
                 round(q_latest, 2), "revenue.item_net_formula",
@@ -1554,6 +1578,7 @@ class _Engine:
                 ),
             ],
             "method": method,
+            "timeseries": timeseries,
         }
 
 

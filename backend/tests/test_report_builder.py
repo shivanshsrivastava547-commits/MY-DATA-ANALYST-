@@ -132,8 +132,8 @@ class BenchmarkReportTests(unittest.TestCase):
             self.assertIn("chart", [block["type"] for block in section["blocks"]], section["id"])
 
         charts = list(iter_charts(report))
-        self.assertEqual(len(charts), 10)
-        self.assertEqual(len({chart["id"] for chart in charts}), 10)
+        self.assertEqual(len(charts), 11)
+        self.assertEqual(len({chart["id"] for chart in charts}), 11)
         for chart in charts:
             self.assertTrue(chart["labels"])
             self.assertTrue(any(chart["series"]))
@@ -164,6 +164,24 @@ class BenchmarkReportTests(unittest.TestCase):
         self.assertAlmostEqual(values["Q1 2026 reference"], 963690.93, places=2)
         self.assertAlmostEqual(values["Acceptance range low"], 848048.01, places=2)
         self.assertAlmostEqual(values["Acceptance range high"], 1079333.84, places=2)
+
+        baselines = _block(report, "forecast", "forecast.baselines")["rows"]
+        self.assertEqual([row["method"] for row in baselines], [
+            "Seasonal naive", "ETS(A,A,A)", "Linear trend + seasonality",
+        ])
+        baseline_values = {row["method"]: row["forecast_usd"] for row in baselines}
+        self.assertAlmostEqual(baseline_values["Seasonal naive"], 956405.41, places=2)
+        for row in baselines:
+            self.assertGreater(row["forecast_usd"], 0)
+            self.assertIsNotNone(row["wape_pct"])
+            self.assertIsNotNone(row["mape_pct"])
+        intervals = _block(report, "forecast", "forecast.intervals")["rows"]
+        self.assertEqual([row["interval"] for row in intervals], [
+            "80% prediction interval", "95% prediction interval",
+        ])
+        self.assertGreater(intervals[0]["lower_usd"], intervals[1]["lower_usd"])
+        self.assertLess(intervals[0]["upper_usd"], intervals[1]["upper_usd"])
+        self.assertIn("forecast_baselines", {chart["id"] for chart in charts})
 
     def test_report_json_keeps_canonical_keys_and_grades_identically(self):
         report = self.report
@@ -198,7 +216,7 @@ class BenchmarkReportTests(unittest.TestCase):
             self.assertEqual(pdf_path.name, "harbor_hearth.pdf")
             self.assertEqual(json_path.name, "harbor_hearth.json")
             self.assertTrue(Path(artifacts["charts_dir"]).is_dir())
-            self.assertEqual(len(artifacts["charts"]), 10)
+            self.assertEqual(len(artifacts["charts"]), 11)
             for chart_file in artifacts["charts"]:
                 svg = Path(chart_file).read_text(encoding="utf-8")
                 self.assertTrue(svg.startswith("<svg"))
@@ -222,6 +240,8 @@ class BenchmarkReportTests(unittest.TestCase):
                 "| Year | Net revenue | Completed orders | AOV | YoY growth |",
                 "| 2025 | $3,688,134 | 16,980 | $217.20 | 31.1% |",
                 "tickets per 1k orders 226.0 vs 128.2",
+                "Backtest WAPE",
+                "80% prediction interval",
                 "Method: Q1 2025 actual x (Q4 2025 / Q4 2024)",
                 "harbor_hearth_charts/revenue_annual.svg",
             ):
@@ -258,7 +278,7 @@ class SyntheticReportTests(unittest.TestCase):
         self.assertEqual([s["id"] for s in report["sections"]], SECTION_IDS)
         self.assertEqual(report["metrics"]["revenue"]["annual"]["2024"]["revenue_usd"], 859.0)
         self.assertEqual(report["dq"]["customers"]["rows"], 9)
-        self.assertEqual(len(list(iter_charts(report))), 10)
+        self.assertEqual(len(list(iter_charts(report))), 11)
         md = render_markdown(report)
         self.assertIn("| 2024 | $859 | 9 | $95.44 | 759.0% |", md)
         self.assertNotIn("None", md)
@@ -298,7 +318,7 @@ class SyntheticReportTests(unittest.TestCase):
             self.assertEqual(result["report"]["sections"], SECTION_IDS)
             self.assertTrue(Path(result["report"]["artifacts"]["markdown"]).is_file())
             self.assertTrue(Path(result["report"]["artifacts"]["pdf"]).is_file())
-            self.assertEqual(len(result["report"]["artifacts"]["charts"]), 10)
+            self.assertEqual(len(result["report"]["artifacts"]["charts"]), 11)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

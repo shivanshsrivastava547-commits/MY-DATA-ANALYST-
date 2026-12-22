@@ -1021,6 +1021,118 @@ def build_report(structured: dict[str, Any], title: str = REPORT_TITLE) -> dict[
             "usd",
         ),
     ]
+
+    timeseries = forecast.get("timeseries") or {}
+    ts_methods = timeseries.get("methods") or {}
+    ts_backtest = timeseries.get("backtest") or {}
+    ts_backtest_metrics = ts_backtest.get("metrics") or {}
+    ts_selected = timeseries.get("selected") or {}
+    ts_interval = timeseries.get("prediction_interval") or {}
+    if ts_methods:
+        reference_value = forecast.get("q1_2026_reference_usd")
+        baseline_rows: list[dict[str, Any]] = []
+        baseline_labels: list[str] = []
+        baseline_values: list[Any] = []
+        for key in ("seasonal_naive", "ets", "linear_trend_seasonality"):
+            item = ts_methods.get(key)
+            if not isinstance(item, dict):
+                continue
+            value = item.get("forecast_usd")
+            bt = ts_backtest_metrics.get(key) or {}
+            baseline_rows.append({
+                "method": item.get("label") or key,
+                "forecast_usd": value,
+                "vs_reference_pct": (
+                    (value / reference_value - 1) * 100
+                    if isinstance(value, (int, float))
+                    and isinstance(reference_value, (int, float))
+                    and reference_value
+                    else None
+                ),
+                "wape_pct": bt.get("wape_pct"),
+                "mape_pct": bt.get("mape_pct"),
+            })
+            baseline_labels.append(str(item.get("label") or key))
+            baseline_values.append(value)
+        if baseline_rows:
+            fc_blocks.append(_table(
+                "forecast.baselines",
+                "Time-series baselines (Q1 2026)",
+                [
+                    {"key": "method", "label": "Method", "fmt": "text"},
+                    {"key": "forecast_usd", "label": "Q1 2026 forecast", "fmt": "usd0"},
+                    {"key": "vs_reference_pct", "label": "vs reference", "fmt": "pct"},
+                    {"key": "wape_pct", "label": "Backtest WAPE", "fmt": "pct"},
+                    {"key": "mape_pct", "label": "Backtest MAPE", "fmt": "pct"},
+                ],
+                baseline_rows,
+            ))
+            fc_blocks.append(_chart(
+                "forecast_baselines",
+                "Q1 2026 baseline forecasts vs reference",
+                "bar",
+                baseline_labels + ["Q1 2026 reference"],
+                [{"name": "Q1 2026 revenue", "values": baseline_values + [reference_value]}],
+                "usd",
+            ))
+        interval_rows: list[dict[str, Any]] = []
+        for level in ts_interval.get("levels") or []:
+            if not isinstance(level, dict):
+                continue
+            low, high = level.get("lower_usd"), level.get("upper_usd")
+            level_pct = level.get("level_pct")
+            interval_rows.append({
+                "interval": (
+                    f"{float(level_pct):.0f}% prediction interval"
+                    if isinstance(level_pct, (int, float))
+                    else "Prediction interval"
+                ),
+                "lower_usd": low,
+                "upper_usd": high,
+                "width_usd": (
+                    round(high - low, 2)
+                    if isinstance(low, (int, float)) and isinstance(high, (int, float))
+                    else None
+                ),
+            })
+        if interval_rows:
+            fc_blocks.append(_table(
+                "forecast.intervals",
+                "Prediction intervals (selected baseline)",
+                [
+                    {"key": "interval", "label": "Interval", "fmt": "text"},
+                    {"key": "lower_usd", "label": "Q1 2026 low", "fmt": "usd0"},
+                    {"key": "upper_usd", "label": "Q1 2026 high", "fmt": "usd0"},
+                    {"key": "width_usd", "label": "Width", "fmt": "usd0"},
+                ],
+                interval_rows,
+            ))
+        backtest_bits = [
+            f"{row['method']} {_pct(row.get('wape_pct'))} / {_pct(row.get('mape_pct'))}"
+            for row in baseline_rows
+            if row.get("wape_pct") is not None or row.get("mape_pct") is not None
+        ]
+        extra_bullets: list[str] = []
+        if backtest_bits:
+            extra_bullets.append(
+                f"Rolling one-step backtest ({ts_backtest.get('folds')} folds) WAPE / MAPE: "
+                + "; ".join(backtest_bits) + "."
+            )
+        if ts_selected:
+            interval_text = ", ".join(
+                f"{row['interval'].split(' ')[0]} {_money(row.get('lower_usd'))} - {_money(row.get('upper_usd'))}"
+                for row in interval_rows
+            )
+            extra_bullets.append(
+                f"Selected by lowest backtest WAPE: {ts_selected.get('label')} at "
+                f"{_money(ts_selected.get('forecast_usd'))} for Q1 2026"
+                + (f"; {interval_text}." if interval_text else ".")
+            )
+        if extra_bullets:
+            fc_blocks.append(_bullets(extra_bullets))
+        if ts_interval.get("methodology"):
+            fc_blocks.append(_p(f"Prediction interval method: {ts_interval['methodology']}."))
+
     if forecast.get("method"):
         method_text = re.sub(
             r"\b\d{7,}(?:\.\d+)?\b",
