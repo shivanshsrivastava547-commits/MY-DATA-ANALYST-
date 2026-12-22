@@ -20,6 +20,7 @@ from typing import Any
 
 import pandas as pd
 
+from app.core.anomaly import analyze_anomalies, apply_bulk_order_rule
 from app.core.dq_engine import load_job_tables
 from app.core.forecast import build_forecast_section
 
@@ -43,6 +44,25 @@ _MONTH_LABELS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", 
 
 def _month_label(month: str) -> str:
     return _MONTH_LABELS[int(str(month)[5:7]) - 1]
+
+
+def _trace_numeric_tree(node: Any, n: Any, rule: str, query_prefix: str, path: str) -> Any:
+    """Wrap every numeric leaf of an auxiliary report with {value, rule, query, version}."""
+    if isinstance(node, dict):
+        return {
+            str(key): _trace_numeric_tree(value, n, rule, query_prefix, f"{path}.{key}")
+            for key, value in node.items()
+        }
+    if isinstance(node, list):
+        return [
+            _trace_numeric_tree(value, n, rule, query_prefix, f"{path}[{index}]")
+            for index, value in enumerate(node)
+        ]
+    if isinstance(node, bool) or node is None or isinstance(node, str):
+        return node
+    if isinstance(node, (int, float)):
+        return n(node, rule, f"{query_prefix} {path}")
+    return node
 
 
 def load_ruleset(name: str = DEFAULT_RULESET) -> tuple[dict[str, Any], Path]:
@@ -377,9 +397,9 @@ class _Engine:
         orders["revenue_usd"] = (orders["item_rev_usd"] + orders["shipping_usd"]).where(
             orders["status"].isin(r["statuses"]["revenue"]), 0.0
         )
-        order_qty = items.groupby("order_id")["qty"].sum()
-        orders["total_qty"] = orders["id"].map(order_qty).fillna(0)
-        orders["is_bulk"] = orders["total_qty"] >= float(rev_cfg["bulk_threshold"])
+        orders["total_qty"], orders["is_bulk"] = apply_bulk_order_rule(
+            orders["id"], items["order_id"], items["qty"], float(rev_cfg["bulk_threshold"])
+        )
         self.items = items
 
         tickets = _frame(tables["tickets"], "tickets", self.cols, [
@@ -1489,6 +1509,28 @@ class _Engine:
             ),
             "marketing_efficiency": marketing_efficiency,
         }
+        spend_records = [
+            {
+                "channel": str(row.channel_norm),
+                "month": str(row.month_norm),
+                "spend_usd": float(row.amount_num or 0.0),
+            }
+            for row in spend[["channel_norm", "month_norm", "amount_num"]].itertuples(index=False)
+        ]
+        detector_report = analyze_anomalies(
+            spend_records,
+            [
+                {"month": row["month"], "revenue_usd": row["revenue_usd"]}
+                for row in self.monthly_raw
+            ],
+            [
+                {"month": row["month"], "orders": row["orders"]}
+                for row in self.monthly_raw
+            ],
+        )
+        result["detector_report"] = _trace_numeric_tree(
+            detector_report, n, "anomalies.detectors", "anomaly detectors", "anomalies.detectors"
+        )
         return result
 
     def forecast(self) -> dict[str, Any]:
@@ -1527,25 +1569,9 @@ class _Engine:
         raw_timeseries = build_forecast_section(
             self.monthly_raw, target_year=target_year, quarter=quarter
         )
-
-        def trace_node(node: Any, path: str) -> Any:
-            if isinstance(node, dict):
-                return {
-                    str(key): trace_node(value, f"{path}.{key}")
-                    for key, value in node.items()
-                }
-            if isinstance(node, list):
-                return [
-                    trace_node(value, f"{path}[{index}]")
-                    for index, value in enumerate(node)
-                ]
-            if isinstance(node, bool) or node is None or isinstance(node, str):
-                return node
-            if isinstance(node, (int, float)):
-                return n(node, "forecast.timeseries", f"forecast module {path}")
-            return node
-
-        timeseries = trace_node(raw_timeseries, "forecast.timeseries")
+        timeseries = _trace_numeric_tree(
+            raw_timeseries, n, "forecast.timeseries", "forecast module", "forecast.timeseries"
+        )
         return {
             f"q{quarter}_{latest_year}_actual_usd": n(
                 round(q_latest, 2), "revenue.item_net_formula",
@@ -1582,14 +1608,23 @@ class _Engine:
         }
 
 
+def prepare_engine(
+    tables: dict[str, pd.DataFrame],
+    ruleset: str = DEFAULT_RULESET,
+) -> tuple["_Engine", dict[str, Any], Path]:
+    """Clean/prepare the rule engine without computing metrics (used by gates)."""
+    rules, path = load_ruleset(ruleset)
+    engine = _Engine(rules)
+    engine.prepare(tables)
+    return engine, rules, path
+
+
 def compute_metrics(
     tables: dict[str, pd.DataFrame],
     ruleset: str = DEFAULT_RULESET,
 ) -> dict[str, Any]:
     """Compute all rule-driven metrics and their {rule, query, version} trace."""
-    rules, path = load_ruleset(ruleset)
-    engine = _Engine(rules)
-    engine.prepare(tables)
+    engine, rules, path = prepare_engine(tables, ruleset)
     metrics = {
         "revenue": engine.revenue(),
         "channels": engine.channels(),

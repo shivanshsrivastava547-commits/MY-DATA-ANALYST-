@@ -1486,3 +1486,119 @@
 - `backend/.venv/Scripts/python.exe -m unittest discover -s tests -v`: 63 tests OK (57 existing + 6 new forecast tests: exact seasonal pattern -> all three baselines 300 vs truth 300 and WAPE/MAPE 0; noisy trend+season series -> non-negative backtest metrics, selected by lowest WAPE, 95% PI wider than 80%, short 6-month and all-zero series safe; metric engine preserves legacy forecast values and traces 561 numeric leaves with 0 bare; /forecast API lazy/cache/404/422; benchmark Q1 2026 baselines + intervals + report section blocks)
 - Live headless benchmark `python -m evals --tag item7-forecast --report-dir <temp> --no-compare`: 576/587 (0.9813), forecast 7/7 1.000 and all prior sections unchanged; report export 92,410-byte JSON, 13.6 KB Markdown, 135,887-byte 10-page PDF, 11 SVG charts; new section blocks `forecast.baselines` (3 rows), `forecast.intervals` (2 rows), `forecast_baselines` chart
 - Benchmark forecast numbers: seasonal naive $956,405.41, ETS(A,A,A) $824,331.35 (selected, 12-fold WAPE 14.09% / MAPE 14.53%), linear trend + seasonality $1,128,608.97 (WAPE 17.65% / MAPE 19.19%); 80% PI $667,262-$981,401, 95% PI $584,115-$1,064,548; module runtime ~26 ms; non-DQ metric parity vs ground truth remains 0 diffs
+---
+
+## Change 58 - Anomaly detection (robust z-score, IQR, STL residual) and reusable bulk-order rule
+
+**Why:**
+1. The anomaly section only had the hand-configured TikTok Nov-2025 ratio rule and bulk metrics; there was no general detector that could catch spend spikes or revenue/order outliers without adding a new hard-coded rule each time
+2. Bulk-order classification was inline in `metric_engine.prepare`, so the same rule could not be reused by APIs, validation or reports
+3. Detection had to remain deterministic, traceable and additive: existing anomaly values (`tiktok_nov_2025_spend_usd`, bulk revenue/AOV, return/refund rates) and eval scores must stay unchanged while detector findings flow into metrics, section 8 and an API
+
+**What:**
+1. `backend/app/core/anomaly.py`: three independent detectors (`robust_z_detect` median/MAD z-score, `iqr_detect` Tukey fences, `stl_residual_detect` centered rolling-trend + month-of-year seasonal decomposition with robust residual z and variance floor), `detect_series`, `analyze_spend_series` (per-channel monthly spend), `analyze_series_outliers` (monthly revenue / orders) and `analyze_anomalies` combined report
+2. `backend/app/core/metric_engine.py`: bulk classification now calls reusable `apply_bulk_order_rule`; `anomalies()` attaches `detector_report` with every numeric leaf traced under rule `anomalies.detectors` (shared `_trace_numeric_tree` helper also used by forecast)
+3. `backend/app/core/report_builder.py`, `backend/app/routers/anomalies.py`, `backend/app/main.py`, `backend/tests/test_anomaly.py`: section 8 adds detector summary bullets and `anomalies.spend_spikes` / `anomalies.series_outliers` tables; `GET /anomalies/jobs/{job_id}?ruleset=...` returns cached/lazy anomaly metrics; 7 new self-eval tests
+
+**How:**
+1. Robust z uses median and `1.4826 * MAD` (std fallback for zero MAD); IQR flags outside `[Q1 - 1.5*IQR, Q3 + 1.5*IQR]`; STL residual uses a centered rolling mean trend, per-month mean seasonal component and robust z on residuals with scale floored at half residual std so a 3-cycle seasonal history does not over-flag normal seasonality; a point is reported when any detector fires and carries its per-method scores/bounds
+2. Spend records are grouped per channel and reindexed onto a continuous monthly grid; TikTok Nov-2025 is flagged by all three detectors (robust z 27.06, IQR above upper fence, STL residual z 9.42). Revenue and completed-order monthly series run through the same detector stack; synthetic spikes are caught while benchmark monthly series show no extreme outliers
+3. Bulk rule computes per-order item quantity totals once and returns aligned `(total_qty, is_bulk)` so the metric engine assignment is byte-identical in behavior; detector output is converted to wrapped numeric leaves for traceability, report blocks are appended only when `detector_report` exists (older structured documents still render), and API caching follows the existing metrics/DQ routers (404 missing job, 422 legacy single-table job)
+
+**Verified:**
+- `backend/.venv/Scripts/python.exe -m unittest discover -s tests -p test_anomaly.py -v`: 7 tests OK (robust z/IQR/STL injected spike, spend/revenue/order analysis, bulk rule, synthetic traceability + legacy values, API lazy/cache/404/422, benchmark TikTok flagged by all three detectors, report detector table)
+- Benchmark Harbor & Hearth: 7 spend anomalies detected (TikTok 2025-11 $173,440.71 flagged by robust_z + iqr + stl_residual; robust z 27.06, STL residual z 9.42), 0 revenue outliers, 0 order outliers; 6 channels x 36 months checked; existing anomaly metrics unchanged (TikTok ratio 12.0x, 88 bulk orders, bulk revenue $373,327.07)
+- Regression checks: `test_metrics_engine.py` 9 tests OK (all 489 non-DQ values + traces intact with 0 bare leaves), `test_report_builder.py` 6 tests OK (11 charts, grade parity 576/587)
+---
+
+## Change 59 - LLM reliability layer (Gemini -> Claude fallback, response cache, Pydantic schemas, budget/rate tracking)
+
+**Why:**
+1. The trace showed 3x Gemini 503 responses; the adapter retried transient failures but there was no second provider, so a Gemini outage failed user requests instead of continuing on Claude
+2. Every call site parsed provider text ad hoc, so malformed/empty model replies could leak into email/chat/EDA logic and repeated identical prompts still paid provider latency and tokens
+3. Free-tier usage needs guardrails and visibility into tokens, estimated cost, error rates, fallbacks and cache hits so the app cannot silently exhaust quotas or spend
+
+**What:**
+1. `backend/app/core/llm_reliability.py`: `ReliableLLMClient` wrapper with Gemini -> Claude fallback, validated response cache (TTL + bounded LRU), `LLMResponse` envelope, strict Pydantic schemas (`TextReply`, `CleaningPlan`, `ColumnDecisionMap`, `DqExplanation`), `LLMValidationError`/`LLMRateLimitError`/`LLMBudgetExceeded`, thread-safe tracker (`get_llm_stats`, `reset_llm_reliability_state`) and per-stage/by-provider token/cost/error counters
+2. `backend/app/core/llm.py`: extracted `_build_provider_client` / `_model_for_provider`; `get_llm_client()` now wraps the configured provider and, when provider is Gemini and `LLM_FALLBACK_ENABLED` plus an Anthropic key exists, attaches an Anthropic Claude fallback client
+3. `backend/app/core/config.py`, `backend/.env.example`, `backend/app/core/dq_explain.py`, `backend/app/agents/eda_agent.py`, `backend/tests/test_llm_reliability.py`: new reliability settings; DQ explanation and all 5 EDA structured prompts pass their Pydantic `response_schema`; 5 new self-eval tests
+
+**How:**
+1. `ReliableLLMClient.messages.create` computes a cache key from provider/model/system/messages/max_tokens/temperature/schema; cache hits return a `LLMResponse(cached=True)` without touching providers; on a miss it validates rate/budget limits, tries primary then fallbacks with copied kwargs and updated LangSmith metadata (`provider`, `model`, `attempt`, `fallback_used`), validates the reply, caches only valid successes and records usage/cost/latency
+2. Every reply is validated: prose uses `TextReply` (non-empty, bounded length); structured calls validate parsed JSON (fences tolerated) against strict Pydantic models before any call site sees it; schema failures trigger provider fallback and, if all providers fail, raise `LLMValidationError` rather than returning invalid text. Token usage comes from provider usage fields with a char/4 estimate fallback; estimated cost uses conservative per-million rates (Gemini $0.10/$0.40, Claude $1/$5 input/output); rate window is 60 seconds and daily budget resets by UTC date
+3. HTTP error semantics are preserved (rate limit raises `LLMRateLimitError` with status_code 429; provider errors re-raise the last provider exception so existing 429/502/503 mapping works); config defaults are cache on (3600s/256 entries), fallback on, 60 requests/min, $5/day estimated budget (0 disables budget); `get_llm_client()` still accepts all existing Anthropic-style call sites and `get_claude_client` alias
+
+**Verified:**
+- `backend/.venv/Scripts/python.exe -m unittest discover -s tests -p test_llm_reliability.py -v`: 5 tests OK (Gemini 503 -> Claude fallback with provider/model/fallback metadata and stats: requests 1, provider calls 2, fallbacks 1, errors 1, error_rate 0.5, tokens 100/20; cache hit avoids second provider call with cache_hit_rate 0.3333; invalid JSON/missing schema fields fall back then raise LLMValidationError when both invalid, empty prose blocked; rate limit 2/min raises on 3rd call, tiny daily budget raises on 2nd call; `get_llm_client` wiring with/without fallback key/flag)
+- Regression checks: `test_dq_engine.py` 7 tests OK (mock LLM explanation still works with schema kwarg and deterministic DQ untouched), `test_sandbox.py` 8 tests OK (chat mock client still works, subprocess isolation unaffected)
+- No live provider call was made during tests; `.env` was left untouched and `.env.example` documents the new reliability settings
+---
+
+## Change 60 - Resumable pipeline orchestration DAG wired through Celery
+
+**Why:**
+1. Long-running job work was scattered across upload/analyze/charts/insights endpoints and Celery tasks with no explicit stage order, dependency handling or way to resume after a failure or avoid recomputing already-finished stages
+2. Stage caching needed to be keyed by data + rules + model version so data edits, rules changes or model changes invalidate exactly the right work while reruns of unchanged jobs are idempotent
+3. Existing upload/EDA/metrics/report flows had to keep working unchanged, and orchestration had to use the existing `celery_app.py` instead of introducing a new job system
+
+**What:**
+1. `backend/app/core/pipeline.py`: explicit `STAGE_ORDER` / `STAGE_DEPENDENCIES` DAG (`upload -> profile -> clean -> validate -> compute`; `compute -> charts -> narrative`; `compute -> forecast`; `charts + narrative + forecast -> report`), stage runners, per-stage state persistence to `<JOBS_DIR>/pipeline_<job_id>.json`, and `run_pipeline(..., force=False)` resume/idempotent execution plus Celery task `app.core.pipeline.run_job_pipeline`
+2. `backend/app/celery_app.py`, `backend/app/routers/pipeline.py`, `backend/app/main.py`: included `app.core.pipeline` and routed `app.core.pipeline.*` to the `pipeline` queue; `POST /pipeline/jobs/{job_id}/run` dispatches via Celery (eager mode returns the completed state, broker mode returns `queued` + `task_id`), `POST /pipeline/jobs/{job_id}/resume` aliases run, `GET /pipeline/jobs/{job_id}` returns persisted state or `not_started` with the DAG metadata
+3. `backend/app/core/job_manager_file.py` (`save_job_report`) and `backend/tests/test_pipeline.py`: report stage metadata lives top-level on the job; 4 self-eval tests cover full DAG outputs, cache/idempotency/force, model/data key invalidation, failure resume and API/Celery wiring
+
+**How:**
+1. Cache key is `sha256(stage | data_fingerprint | rules_hash | model_version)[:24]`; `data_fingerprint` hashes canonical job data JSON, `rules_hash` hashes the loaded ruleset, and `model_version` defaults to the configured provider:model (overridable per run). A stage is reused only when the prior state entry is `completed` with the same cache key; data/rules/model changes recompute, failed/blocked stages rerun, and `force=True` ignores all prior entries
+2. State is saved after every stage in a separate small `pipeline_<job_id>.json` (not inside the potentially 22 MB job JSON), so partial runs survive restarts and the job file is only rewritten for real outputs; each completed stage stores status, cache key, duration, attempts, output summary and timestamps; downstream stages are marked `blocked` when an upstream dependency is not completed
+3. Stages reuse existing core functions instead of duplicating logic: profile calls `build_dq_report` + `save_job_dq`; clean calls `prepare_engine`; validate calls the post-cleaning gates and blocks compute on failure; compute calls `compute_metrics` + `save_job_metrics`; charts/narrative/forecast read the shared report; report builds structured output, exports `.json/.md/.pdf` + SVG assets to `<JOBS_DIR>/reports/<job_id>` and saves metadata via `save_job_report`. API validates the job and ruleset before dispatch (404 missing job/ruleset, 422 invalid ruleset)
+
+**Verified:**
+- `backend/.venv/Scripts/python.exe -m unittest discover -s tests -p test_pipeline.py -v`: 4 tests OK (synthetic 7-table job: 9/9 stages completed with 5/5 validation gates, 11 charts, narrative 9 sections, report artifacts exist; second run all 9 cached with `compute_metrics` patched to fail and identical outputs; `force=True` re-runs all with attempts=2; model change and data change invalidate all keys; simulated forecast failure persisted 7 completed stages + failed forecast + blocked report, resume reused 7 cached stages, retried forecast attempt 2 and completed report; API endpoints + Celery eager/queued wiring and queue route)
+- `test_validation.py` 3 tests OK and `test_metrics_engine.py` 9 tests OK after adding the public `prepare_engine` helper (synthetic and benchmark validation gates pass, all 489 non-DQ metric values/traces unchanged)
+- Celery task `app.core.pipeline.run_job_pipeline` is registered in `celery_app.tasks` and routed to queue `pipeline`; default eager mode keeps local/dev synchronous behavior while non-eager returns `{"status": "queued", "task_id": ...}`
+
+---
+
+## Change 61 - Post-cleaning validation gates before metric computation
+
+**Why:**
+1. Metrics were computed directly from raw tables with cleaning embedded inside the metric engine, so there was no explicit checkpoint asserting that invalid dates were dropped and orphan keys were handled before revenue/cohort math ran
+2. A row-count or revenue-component mismatch between cleaned orders/items and monthly aggregates could silently corrupt downstream forecasts/reports; assertions make the contract explicit and fail fast
+3. Validation had to run on the canonical prepared frames without breaking existing metric values or accepting dirty data as valid
+
+**What:**
+1. `backend/app/core/validation.py`: `run_validation_gates(tables=None, ruleset=..., engine=None)` returning a JSON report with 5 gates (`no_invalid_dates`, `no_orphan_fk_in_customer_metrics`, `revenue_reconciliation`, `unique_order_ids`, `valid_line_items`), plus `assert_validation_gates` raising `ValidationGateError` with the report
+2. `backend/app/core/metric_engine.py`: public `prepare_engine(tables, ruleset)` helper returning the cleaned/prepared `_Engine` without running metric sections; `compute_metrics` now uses it so gates and metrics share identical cleaning
+3. `backend/app/core/pipeline.py` validate stage runs the gates after `clean` and before `compute` (stores report, blocks compute when failed); `backend/tests/test_validation.py` adds 3 tests including dirty-data failure fixtures
+
+**How:**
+1. Gates inspect the prepared engine frames rather than raw CSVs: cleaned orders/items must have zero invalid `order_dt`; every non-orphan `customer_mapped` must be in `valid_customer_ids` and no orphan id may leak into that scope (orphan orders remain in revenue with `is_orphan=True`); completed orders' monthly count sum must equal completed order count and `item_rev_usd + shipping_usd - revenue_usd` max absolute diff must be <= $0.011; order ids must be unique; valid line items must have positive qty/price and 0-100 discount
+2. Report shape: version `v1`, ruleset name, timestamps, `passed`, per-gate `{id, passed, details}` with auditable counts, and summary `{total, passed, failed}`; policy string documents that orphan orders stay in revenue but are excluded from customer metrics; `ValidationGateError` carries `.report` so the pipeline persists the failed report on the validate stage
+3. On the benchmark prepared frames gates pass: 43,991 cleaned orders / 83,589 items with 0 invalid dates; 528 orphan orders excluded from customer scope (1.2%) with 0 leaked/missing non-orphan customer ids; 36,808 completed orders = 36,808 summed monthly orders, 69,806 completed item lines, $0.00 component diff, revenue $7,897,329.42; 0 duplicate ids; 0 invalid line items
+
+**Verified:**
+- `backend/.venv/Scripts/python.exe -m unittest discover -s tests -p test_validation.py -v`: 3 tests OK (synthetic fixture 5/5 gates pass; benchmark 7 CSVs 5/5 gates pass with counts above; dirty fake engine with duplicate ids, invalid dates, leaked/missing orphan customers, mismatched revenue components and invalid items fails all 5 gates with exact detail counts and `ValidationGateError` lists every failed gate)
+- Pipeline integration: failed validation blocks compute in the DAG and persists the gate report; passing synthetic run reaches compute/charts/narrative/forecast/report with validate output `{total: 5, passed: 5, failed: 0}`
+- Regression: `test_metrics_engine.py` 9 tests OK and `test_pipeline.py` 4 tests OK after extracting `prepare_engine` (no metric value or trace changes)
+---
+
+## Change 62 - Observability summary endpoint and dependency-free dashboard
+
+**Why:**
+1. Latency/tokens/cost/error signals existed in separate places (LangSmith spans, pipeline state files and the LLM reliability tracker) with no single local summary to inspect during development or operations
+2. Operators need per-stage latency and error rates for both pipeline stages and LLM calls, plus token/cost/cache/fallback visibility to spot outages, regressions and budget burn
+3. The addition had to stay small and dependency-free, leaving existing LangSmith spans and APIs unchanged while exposing a summary endpoint/dashboard
+
+**What:**
+1. `backend/app/core/observability.py`: thread-safe tracker with `record_stage`, `record_pipeline_run`, `reset_observability`, `get_observability_summary` (combines pipeline stage stats with `get_llm_stats`) and `render_dashboard_html` (plain HTML/CSS, no JS or external assets)
+2. `backend/app/core/pipeline.py`: records each stage execution, cache hit, blocked skip and pipeline run into observability alongside the existing persisted pipeline state
+3. `backend/app/routers/observability.py`, `backend/app/main.py`, `backend/tests/test_observability.py`: `GET /observability/summary` JSON, `GET /observability/dashboard` HTML, and 3 self-eval tests
+
+**How:**
+1. Per-stage stats track runs/completed/failed/blocked/cache_hits/total_ms/max_ms/last_ms/last_status; `avg_ms` and `error_rate` are computed on read. Cached skips increment `cache_hits` only (do not inflate latency or run counts); blocked skips record status without duration; recent events are capped at 50 and pipeline runs at 20; summary totals merge stage runs/errors/error rate/total ms with LLM requests/provider calls/errors/error rate/tokens/cost
+2. LLM metrics reuse the reliability tracker's `by_stage` entries (requests, provider calls, errors, cache hits, input/output tokens, cost, average latency, error rate) plus provider/error-class breakdowns; the HTML dashboard renders summary cards and three tables (pipeline stages, LLM by stage, recent pipeline runs) with `html.escape` and no external dependencies
+3. Pipeline records after every persisted stage entry (completed/failed/blocked/cached) and records a run-level summary with duration, completed/cached stage counts and model version; `reset_observability` isolates tests; endpoints are mounted at `/observability/summary` and `/observability/dashboard`
+
+**Verified:**
+- `backend/.venv/Scripts/python.exe -m unittest discover -s tests -p test_observability.py -v`: 3 tests OK (9 synthetic stages runs=1 completed=1 error_rate 0 with avg/max latency; second run cache_hits=1 and runs stay 1; fake LLM calls show requests 2, provider calls 3, errors 1, fallbacks 1, tokens 500, cost > 0 with per-stage dq explanation 1/0/1 and chat reply 1/1/2 error_rate 0.5; failed forecast records failed=1, error_rate 1, blocked report=1 and event error text; summary JSON and dashboard HTML contain stages, LLM stage names, job id and cost/error labels)
+- Full backend suite: 85 tests OK (~90s: 63 existing + anomaly 7 + LLM reliability 5 + pipeline 4 + validation 3 + observability 3)
+- Live benchmark eval: 576/587 (0.9813) unchanged; report 99,499-byte JSON, 14.5 KB Markdown, 144,599-byte 10-page PDF, 11 SVG charts with anomaly detector table present; full benchmark DAG via Celery task in a temp jobs dir: all 9 stages completed in 12.71s (profile 3.65s, clean 1.56s, validate 0.09s 5/5 gates, compute 4.28s, charts 0.31s, narrative 0.0001s, forecast 0.0001s, report 2.16s), resumed with all stages cached in 0.83s; observability showed runs=1 and cache_hits=1 per stage

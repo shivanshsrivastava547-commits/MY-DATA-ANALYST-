@@ -24,6 +24,14 @@ class Settings(BaseSettings):
     # Free-tier friendly default: 15 RPM / 500 RPD (limits may change)
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
 
+    # LLM reliability layer (fallback, cache, validation, budgets)
+    LLM_FALLBACK_ENABLED: bool = True
+    LLM_CACHE_ENABLED: bool = True
+    LLM_CACHE_TTL_SECONDS: int = 3600
+    LLM_CACHE_MAX_ENTRIES: int = 256
+    LLM_RATE_LIMIT_PER_MINUTE: int = 60
+    LLM_DAILY_BUDGET_USD: float = 5.0
+
     # JWT Configuration
     JWT_SECRET: str = "your-secret-key-change-in-production"
     JWT_ALGORITHM: str = "HS256"

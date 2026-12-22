@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 # Configure LangSmith tracing before any agent / LLM code is imported
 from app.core import tracing  # noqa: F401
 from app.core.llm import get_llm_model, get_llm_provider, is_llm_configured
-from app.routers import upload, analyze, charts, insights, dashboard, export, status, connect, auth, dq, metrics, reports, forecast
+from app.routers import upload, analyze, charts, insights, dashboard, export, status, connect, auth, dq, metrics, reports, forecast, anomalies, pipeline, observability
 from app.core.database import init_db
 
 app = FastAPI(title="DataViz AI API", version="1.0.0")
@@ -45,6 +45,9 @@ app.include_router(dq.router, prefix="/dq", tags=["Data Quality"])
 app.include_router(metrics.router, prefix="/metrics", tags=["Metrics"])
 app.include_router(reports.router, prefix="/reports", tags=["Reports"])
 app.include_router(forecast.router, prefix="/forecast", tags=["Forecast"])
+app.include_router(anomalies.router, prefix="/anomalies", tags=["Anomalies"])
+app.include_router(pipeline.router, prefix="/pipeline", tags=["Pipeline"])
+app.include_router(observability.router, prefix="/observability", tags=["Observability"])
 
 @app.get("/health")
 def health_check():

@@ -9,6 +9,7 @@ celery_app = Celery(
         "app.agents.chart_agent",
         "app.agents.insight_agent",
         "app.agents.file_processor",
+        "app.core.pipeline",
     ],
 )
 
@@ -29,4 +30,5 @@ celery_app.conf.task_routes = {
     "app.agents.eda_agent.*": {"queue": "analysis"},
     "app.agents.chart_agent.*": {"queue": "charts"},
     "app.agents.insight_agent.*": {"queue": "insights"},
+    "app.core.pipeline.*": {"queue": "pipeline"},
 }

@@ -16,6 +16,7 @@ from app.core.llm import (
     llm_error_metadata,
     llm_trace_extra,
 )
+from app.core.llm_reliability import CleaningPlan, ColumnDecisionMap
 from app.core.tracing import add_trace_metadata, add_trace_tags, trace_stage, traced
 
 
@@ -183,6 +184,7 @@ Return ONLY a JSON object where keys are column names. No markdown."""
                 max_tokens=500,
                 messages=[{"role": "user", "content": tf_prompt}],
                 langsmith_extra=llm_trace_extra("type-fix decision", prompt_chars=len(tf_prompt)),
+                response_schema=ColumnDecisionMap,
             )
             tf_decisions = _parse_llm_json(resp.content[0].text)
 
@@ -280,6 +282,7 @@ Return ONLY a JSON object where keys are column names. No markdown."""
                 max_tokens=500,
                 messages=[{"role": "user", "content": dt_prompt}],
                 langsmith_extra=llm_trace_extra("date-format decision", prompt_chars=len(dt_prompt)),
+                response_schema=ColumnDecisionMap,
             )
             dt_decisions = _parse_llm_json(resp.content[0].text)
 
@@ -363,6 +366,7 @@ Return ONLY a JSON object where keys are column names. Return empty object {{}} 
                 max_tokens=800,
                 messages=[{"role": "user", "content": cat_prompt}],
                 langsmith_extra=llm_trace_extra("category merge decision", prompt_chars=len(cat_prompt)),
+                response_schema=ColumnDecisionMap,
             )
             cat_decisions = _parse_llm_json(resp.content[0].text)
 
@@ -484,6 +488,7 @@ Return ONLY the JSON array. No markdown fences, no explanation."""
                 max_tokens=1000,
                 messages=[{"role": "user", "content": cleaning_prompt}],
                 langsmith_extra=llm_trace_extra("cleaning plan", prompt_chars=len(cleaning_prompt)),
+                response_schema=CleaningPlan,
             )
             parsed = _parse_llm_json(resp.content[0].text)
             if isinstance(parsed, list):
@@ -758,6 +763,7 @@ Return ONLY a JSON object where keys are column names. No markdown."""
                 max_tokens=500,
                 messages=[{"role": "user", "content": outlier_prompt}],
                 langsmith_extra=llm_trace_extra("outlier assessment", prompt_chars=len(outlier_prompt)),
+                response_schema=ColumnDecisionMap,
             )
             assessments = _parse_llm_json(resp.content[0].text)
             for col in outlier_info:

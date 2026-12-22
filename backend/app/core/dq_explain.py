@@ -10,6 +10,7 @@ import json
 from typing import Any
 
 from app.core.llm import get_llm_client, get_llm_model, llm_trace_extra
+from app.core.llm_reliability import DqExplanation
 
 MAX_PROMPT_ISSUES = 70
 
@@ -76,6 +77,7 @@ def explain_dq_report(report: dict[str, Any]) -> dict[str, Any]:
         max_tokens=1200,
         messages=[{"role": "user", "content": prompt}],
         langsmith_extra=llm_trace_extra("dq explanation", prompt_chars=len(prompt)),
+        response_schema=DqExplanation,
     )
     text = response.content[0].text
     explanation = _parse_json_object(text)

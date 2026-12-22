@@ -79,14 +79,17 @@ def is_llm_configured() -> bool:
     return bool(settings.ANTHROPIC_API_KEY)
 
 
-def get_llm_model() -> str:
-    """Model string for the active provider."""
-    provider = get_llm_provider()
+def _model_for_provider(provider: str) -> str:
     if provider == "gemini":
         model = getattr(settings, "GEMINI_MODEL", "") or ""
     else:
         model = getattr(settings, "ANTHROPIC_MODEL", "") or ""
-    return model.strip() or _DEFAULT_MODELS[provider]
+    return model.strip() or _DEFAULT_MODELS.get(provider, _DEFAULT_MODELS["anthropic"])
+
+
+def get_llm_model() -> str:
+    """Model string for the active provider."""
+    return _model_for_provider(get_llm_provider())
 
 
 def get_llm_display_name() -> str:
@@ -157,9 +160,8 @@ def llm_error_metadata(stage: str, exc: BaseException) -> dict:
     }
 
 
-def get_llm_client():
-    provider = get_llm_provider()
-
+def _build_provider_client(provider: str):
+    """Construct the raw (LangSmith-wrapped) client for one provider."""
     if provider == "gemini":
         api_key = get_gemini_api_key()
         if not api_key:
@@ -193,6 +195,35 @@ def get_llm_client():
     # Wraps the client so every messages.create() call is traced in LangSmith
     # (no-op when tracing is disabled or langsmith is not installed).
     return wrap_llm_client(client, provider="anthropic")
+
+
+def get_llm_client():
+    """Return the reliable client wrapper (fallback, cache, validation, limits)."""
+    provider = get_llm_provider()
+    primary = _build_provider_client(provider)
+    fallbacks: list[tuple[str, str, Any]] = []
+    if (
+        provider == "gemini"
+        and bool(getattr(settings, "LLM_FALLBACK_ENABLED", True))
+        and (getattr(settings, "ANTHROPIC_API_KEY", "") or "").strip()
+    ):
+        try:
+            fallbacks.append((
+                "anthropic",
+                _model_for_provider("anthropic"),
+                _build_provider_client("anthropic"),
+            ))
+        except Exception:
+            fallbacks = []
+
+    from app.core.llm_reliability import ReliableLLMClient
+
+    return ReliableLLMClient(
+        provider,
+        primary,
+        model=_model_for_provider(provider),
+        fallbacks=fallbacks,
+    )
 
 
 # Backwards-compatible alias for any external imports.

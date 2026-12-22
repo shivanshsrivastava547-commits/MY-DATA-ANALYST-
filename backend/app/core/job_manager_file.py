@@ -272,6 +272,15 @@ def save_job_metrics(job_id: str, report: dict) -> bool:
         return True
 
 
+def save_job_report(job_id: str, report_meta: dict) -> bool:
+    """Persist report artifact metadata produced by the pipeline."""
+    with _JOBS_LOCK:
+        job = _load_job(job_id) or {}
+        job["report"] = report_meta
+        _save_job(job_id, job)
+        return True
+
+
 def save_analysis_trace(analysis_id: str, trace_info: Dict[str, Any]):
     """Store the LangSmith flow-root reference on an analysis."""
     with _JOBS_LOCK:

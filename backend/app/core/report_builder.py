@@ -967,6 +967,93 @@ def build_report(structured: dict[str, Any], title: str = REPORT_TITLE) -> dict[
             "pct",
         ),
     ]
+    detector_report = anomalies.get("detector_report") or {}
+    if detector_report:
+        detector_summary = detector_report.get("summary") or {}
+        spend_anomalies = detector_report.get("spend_anomalies") or []
+        revenue_outliers = detector_report.get("revenue_outliers") or []
+        order_outliers = detector_report.get("order_outliers") or []
+        detector_bullets = [
+            f"Anomaly detectors ({', '.join(detector_report.get('detectors') or [])}): "
+            f"{detector_summary.get('spend_anomalies', 0)} spend anomalies, "
+            f"{detector_summary.get('revenue_outliers', 0)} revenue outliers, "
+            f"{detector_summary.get('order_outliers', 0)} order outliers across "
+            f"{detector_summary.get('channels_checked', 0)} channels / "
+            f"{detector_summary.get('months_checked', 0)} months."
+        ]
+        if spend_anomalies:
+            top = spend_anomalies[0]
+            detector_bullets.append(
+                f"Top spend anomaly: {top.get('channel')} {top.get('month')} at "
+                f"{_money(top.get('value'))} ({top.get('direction')}; flagged by "
+                f"{', '.join(top.get('methods') or [])}; robust z {_num1(top.get('robust_z'))}, "
+                f"STL residual z {_num1(top.get('stl_residual_z'))})."
+            )
+        an_blocks.append(_bullets(detector_bullets))
+        if spend_anomalies:
+            an_blocks.append(_table(
+                "anomalies.spend_spikes",
+                "Detected spend anomalies (robust z / IQR / STL residual)",
+                [
+                    {"key": "channel", "label": "Channel", "fmt": "text"},
+                    {"key": "month", "label": "Month", "fmt": "text"},
+                    {"key": "value", "label": "Spend", "fmt": "usd0"},
+                    {"key": "direction", "label": "Direction", "fmt": "text"},
+                    {"key": "detectors", "label": "Detectors", "fmt": "text"},
+                    {"key": "robust_z", "label": "Robust z", "fmt": "num2"},
+                    {"key": "stl_residual_z", "label": "STL residual z", "fmt": "num2"},
+                ],
+                [
+                    {
+                        "channel": item.get("channel"),
+                        "month": item.get("month"),
+                        "value": item.get("value"),
+                        "direction": str(item.get("direction", "")).title(),
+                        "detectors": ", ".join(item.get("methods") or []),
+                        "robust_z": item.get("robust_z"),
+                        "stl_residual_z": item.get("stl_residual_z"),
+                    }
+                    for item in spend_anomalies[:10]
+                ],
+            ))
+        series_rows = [
+            {
+                "kind": "Revenue",
+                "month": item.get("label"),
+                "value": item.get("value"),
+                "direction": str(item.get("direction", "")).title(),
+                "detectors": ", ".join(item.get("methods") or []),
+                "robust_z": item.get("robust_z"),
+                "stl_residual_z": item.get("stl_residual_z"),
+            }
+            for item in revenue_outliers
+        ] + [
+            {
+                "kind": "Orders",
+                "month": item.get("label"),
+                "value": item.get("value"),
+                "direction": str(item.get("direction", "")).title(),
+                "detectors": ", ".join(item.get("methods") or []),
+                "robust_z": item.get("robust_z"),
+                "stl_residual_z": item.get("stl_residual_z"),
+            }
+            for item in order_outliers
+        ]
+        if series_rows:
+            an_blocks.append(_table(
+                "anomalies.series_outliers",
+                "Detected revenue / order outliers",
+                [
+                    {"key": "kind", "label": "Series", "fmt": "text"},
+                    {"key": "month", "label": "Month", "fmt": "text"},
+                    {"key": "value", "label": "Value", "fmt": "num1"},
+                    {"key": "direction", "label": "Direction", "fmt": "text"},
+                    {"key": "detectors", "label": "Detectors", "fmt": "text"},
+                    {"key": "robust_z", "label": "Robust z", "fmt": "num2"},
+                    {"key": "stl_residual_z", "label": "STL residual z", "fmt": "num2"},
+                ],
+                series_rows,
+            ))
     sections.append({
         "id": "anomalies",
         "number": "8",
