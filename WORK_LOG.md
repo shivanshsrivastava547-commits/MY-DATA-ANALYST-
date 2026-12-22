@@ -1415,3 +1415,27 @@
 - API/chat eval: mocked LLM reply with code executed through `POST /analyze/{analysis_id}/chat` on a multi-table job returns expected status counts via subprocess, preserves stored job data byte-for-byte, and exposes sandbox metadata; legacy single-table job still exposes `df`; timeout override returns structured timeout error
 - Benchmark eval: all 7 Harbor & Hearth tables (orders 44,176; order_items 83,694; customers 24,270; support_tickets 5,905; products 160; fx_rates 144; marketing_spend 216) executed under default 10s/512MB with completed orders 36,954 in 1.39-1.47s per call including subprocess startup, and captured SHA-256 fingerprints for every input table
 - Regression check: metric ground-truth comparison still reports no non-DQ differences/missing keys after the sandbox change
+
+---
+
+## Change 55 - Benchmark eval harness (task derivation, structured grader, run comparison, LangSmith wiring)
+
+**Why:**
+1. There was no repeatable way to measure the agent against Harbor & Hearth: the answer key was only checked by ad-hoc scripts and prose renderers, with no pass/fail score or regression signal when prompts, models, rules or code changed
+2. `EXPECTED_ANALYSIS.md` holds grading semantics the JSON key does not (DQ counts within +/-5%, top-N sizes, forecast acceptance range), so tasks must derive from both sources while grading only structured JSON and never rendered markdown
+3. Eval runs needed to be comparable across prompt/model/code versions and visible in the existing LangSmith workspace without making tracing or an API key a hard dependency
+
+**What:**
+1. `evals/tasks.py` + `evals/pipeline.py`: derives 587 tasks from `ground_truth.json` + `EXPECTED_ANALYSIS.md` (129 numeric exact, 45 DQ tolerance +/-5%, 10 set, 4 top-N, 399 table-cell) and exposes `normalize_dq`, which maps the 40 deterministic DQ findings onto the answer-key DQ field names (canonical/currency/status mixes stay absent rather than fabricated)
+2. `evals/grader.py` + `evals/compare.py`: structured-output grader with exact/tolerance/set/top-N/table-cell semantics, per-kind and per-section summaries, and partial top-N scoring; run comparison reports score deltas, version changes, improvements, regressions and added/removed tasks
+3. `evals/runner.py` + `evals/__main__.py` + `evals/langsmith_sync.py`: headless `python -m evals` CLI/API that runs parse -> multi-table -> DQ -> metrics -> grade -> store JSON -> auto-compare latest, grades existing structured JSON via `--structured`, records prompt/model/code/rules/DQ/dataset versions, and optionally syncs 587 examples into a LangSmith dataset and runs an experiment
+
+**How:**
+1. Task derivation walks the raw GT JSON (skipping prose strings) and parses the markdown for the DQ tolerance sentence, forecast acceptance line, Top-3 months sentence and section 5.1/5.2/5.4/6.3 table row counts; each list row becomes a keyed set/top-N task plus one cell task per scalar field, with cell ids using the structured output path (`metrics.revenue.monthly[2024-12].revenue_usd`)
+2. The pipeline adapter calls the existing `read_table`, `build_job_data`, `run_dq` and `compute_metrics` unchanged; structured output combines `metrics_report["values"]` with the normalized DQ view, dataset file hashes and ruleset metadata; the grader resolves any JSON by path/lookup so pipeline JSON or an LLM agent's JSON can be graded identically; exact checks use `1e-6` absolute + `1e-9` relative tolerance and tolerance checks use `abs(expected) * pct` with an epsilon (105 vs 100 passes, 105.01 fails)
+3. Runs are stored as timestamped `evals/results/<run_id>.json` (schema_version 1: versions, expectations, timings, summary, results, output, optional comparison); LangSmith sync only deletes/recreates the dataset when example spec hashes change (idempotent otherwise), and sync/experiment errors are caught so the local result is always written; no API key returns `status: "skipped"`
+
+**Verified:**
+- `backend/.venv/Scripts/python.exe -m unittest discover -s tests -v`: 51 tests OK (37 existing + 14 new evals tests: real and synthetic task derivation, grader kinds/boundaries/partial top-N/unhashable values, DQ normalization, benchmark pipeline scoring, run storage/comparison/regression detection, external JSON grading, CLI flags, LangSmith dataset sync idempotency/recreate, mocked experiment target/evaluator and error fallback)
+- Live headless benchmark run `python -m evals --tag after-fix`: 576/587 passed (score 0.9813), with revenue/channels/retention/products/discounts/support/anomalies/forecast all 1.000 and DQ 34/45; the only 11 failures are intentionally unpopulated DQ fields (`canonical_countries`, `canonical_channels`, `orders.currency_mix.USD/GBP/EUR/CAD`, `orders.status_mix.completed/returned/cancelled/refunded/pending`); result JSON 185 KB; direct comparison of the 489 non-DQ numeric leaves against `ground_truth.json` has 0 differences
+- Run comparison verified across changed `model`/`prompt_version`/`code_version` labels (delta 0.0000, version flags true); a mutated output regressed annual 2025 revenue and the P-1153 top-product cells and was listed under `regressed`; multi-table 13, DQ/API 7, metrics 9 and sandbox 8 tests remain green
