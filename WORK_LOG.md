@@ -1317,3 +1317,27 @@
 
 **Verified:**
 - `BRIEF.md` exists at the project root and covers dataset, canonical rules, and deliverables
+
+---
+
+## Change 51 — Multi-table ingestion, table registry and relationship inference
+
+**Why:**
+1. Benchmark-level data is several related tables (Harbor & Hearth has 7 CSVs); a single-file POST /upload and one-table job["data"] could not ingest it
+2. Existing EDA, charts and export read the single-table payload, so multi-table support had to be additive and keep POST /upload behavior identical
+3. PK/FK links between tables must be inferred deterministically and confirmed by the user, not guessed by an LLM
+
+**What:**
+1. `backend/app/core/multi_table.py`: logical table names with collision suffixes, in-memory `.zip` expansion (skips `__MACOSX`/non-table files, enforces size and member caps), key detection, PK/FK inference from name match + sampled value overlap, registry payload builder, and `build_schema` (synthesizes a one-table schema for legacy jobs)
+2. `backend/app/agents/file_processor.py` + `backend/app/routers/upload.py`: shared `read_table`, new `process_files` task, `POST /upload/multi` (multiple files/folder/zip), `GET /upload/jobs/{job_id}/schema`, `PUT /upload/jobs/{job_id}/relationships` (confirm/reject/add links with column validation); legacy `POST /upload` untouched
+3. `backend/app/core/job_manager_file.py` + frontend (`src/api/upload.ts`, `src/pages/Upload.tsx`) + `backend/tests/test_multi_table.py`: registry carry-over on progress saves, multi-file/folder/zip UI with relationship confirmation panel, and self-eval tests
+
+**How:**
+1. Additive job payload: `job["data"]` still holds the primary table (largest table, ties keep upload order) for existing readers; `tables` registry stores metadata for all tables plus `data` for non-primary tables; `relationships` stores inferred links with `confirmed: null` until reviewed
+2. Inference: columns named like keys (`id`, `*_id/_key/_code/_sku/_email`) with at least 95% non-null and at most 5% duplicates are PK candidates (dirty dimension duplicates allowed); FK candidates need a name match (exact, singular or table-prefixed) plus at least 50% containment of up to 2,000 sampled values; ambiguous bidirectional pairs pick higher containment, then the anchored-key direction, then larger source table; confidence is `0.5 + 0.5 * overlap`
+3. Robustness/tests: zip members are read with a hard byte cap; `save_job_data` keeps the registry and relationships when EDA saves progress and refreshes the primary table's rows/columns; frontend uses legacy `/upload` for one plain table and `/upload/multi` only for multiple/zip/folder uploads; tests disable LangSmith and use a temp jobs directory
+
+**Verified:**
+- `backend/.venv/Scripts/python.exe -m unittest discover -s tests -v`: 13 tests OK (synthetic inference, orphans/reverse-edge ambiguity, zip limits, API upload/zip/duplicate names/invalid files/confirmation, legacy endpoint, progress-save preservation, benchmark 7-CSV relationships)
+- Benchmark e2e via ASGI client: 7 CSVs uploaded in 3.29s -> 7 tables, primary `order_items`, expected 5 relationships (order_items -> orders/products, orders/support_tickets -> customers, support_tickets -> orders), job JSON 21.06 MB, status load 238 ms; zipped 7-CSV bundle in 2.85s
+- Frontend: `tsc --noEmit -p tsconfig.app.json` exit 0 and `npm run build` succeeded; single-file upload response/payload unchanged

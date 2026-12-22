@@ -3,6 +3,7 @@ from app.core.job_manager_file import (
     update_job_status,
     save_job_data,
 )
+from app.core.multi_table import build_job_data
 from app.core.tracing import add_trace_metadata, add_trace_tags, traced
 import pandas as pd
 import io
@@ -19,9 +20,47 @@ def _trace_file_inputs(inputs: dict) -> dict:
     }
 
 
+def _trace_files_inputs(inputs: dict) -> dict:
+    """Same lightweight trace view for multi-file uploads."""
+    files = inputs.get("files") or []
+    return {
+        "job_id": inputs.get("job_id"),
+        "files": [
+            {"filename": filename, "size_bytes": len(content)}
+            for filename, content in files
+        ],
+    }
+
+
+def read_table(content: bytes, filename: str) -> pd.DataFrame:
+    """Parse a CSV/Excel payload into a dataframe; shared by single and multi uploads."""
+    lower = filename.lower()
+    if lower.endswith(".csv"):
+        try:
+            df = pd.read_csv(io.BytesIO(content), sep=None, engine="python", encoding="utf-8")
+        except UnicodeDecodeError:
+            df = pd.read_csv(io.BytesIO(content), sep=None, engine="python", encoding="latin-1")
+    elif lower.endswith((".xlsx", ".xls")):
+        df = pd.read_excel(io.BytesIO(content))
+    else:
+        raise ValueError("Unsupported file format")
+
+    if df.empty or len(df.columns) == 0:
+        raise ValueError("File is empty or has no readable data")
+
+    # Column names must be strings so JSON round-trips and table registry stay consistent.
+    df.columns = [str(col) for col in df.columns]
+    return df
+
+
 @celery_app.task(bind=True)
 def process_file(self, job_id: str, content: bytes, filename: str):
     return _process_file(job_id=job_id, content=content, filename=filename)
+
+
+@celery_app.task(bind=True)
+def process_files(self, job_id: str, files: list[tuple[str, bytes]]):
+    return _process_files(job_id=job_id, files=files)
 
 
 @traced(name="upload.process_file", run_type="chain", process_inputs=_trace_file_inputs)
@@ -32,18 +71,7 @@ def _process_file(job_id: str, content: bytes, filename: str):
 
         update_job_status(job_id, "processing", progress=10)
 
-        if filename.endswith(".csv"):
-            try:
-                df = pd.read_csv(io.BytesIO(content), sep=None, engine="python", encoding="utf-8")
-            except UnicodeDecodeError:
-                df = pd.read_csv(io.BytesIO(content), sep=None, engine="python", encoding="latin-1")
-        elif filename.endswith((".xlsx", ".xls")):
-            df = pd.read_excel(io.BytesIO(content))
-        else:
-            raise ValueError("Unsupported file format")
-
-        if df.empty or len(df.columns) == 0:
-            raise ValueError("File is empty or has no readable data")
+        df = read_table(content, filename)
 
         update_job_status(job_id, "processing", progress=50)
 
@@ -64,6 +92,46 @@ def _process_file(job_id: str, content: bytes, filename: str):
         add_trace_metadata(rows=len(df), columns=len(df.columns))
         update_job_status(job_id, "completed", progress=100)
 
+    except Exception as e:
+        update_job_status(job_id, "failed", progress=0)
+        raise e
+
+
+@traced(name="upload.process_files", run_type="chain", process_inputs=_trace_files_inputs)
+def _process_files(job_id: str, files: list[tuple[str, bytes]]):
+    try:
+        add_trace_tags("upload", "multi_file")
+        add_trace_metadata(
+            job_id=job_id,
+            file_count=len(files),
+            total_bytes=sum(len(content) for _, content in files),
+        )
+
+        update_job_status(job_id, "processing", progress=10)
+        loaded: list[tuple[str, bytes, pd.DataFrame]] = []
+        total = max(len(files), 1)
+        for index, (filename, content) in enumerate(files):
+            try:
+                df = read_table(content, filename)
+            except ValueError:
+                raise
+            except Exception as exc:
+                raise ValueError(f"Could not read {filename}: {exc}") from exc
+            loaded.append((filename, content, df))
+            update_job_status(job_id, "processing", progress=10 + int(70 * (index + 1) / total))
+
+        payload = build_job_data(loaded)
+        # save_job_data already marks the job completed at progress 100, so no
+        # second read/write of the (potentially large) multi-table payload.
+        save_job_data(job_id, payload)
+
+        add_trace_metadata(
+            tables=list(payload["tables"].keys()),
+            primary_table=payload["primary_table"],
+            rows=payload["rows"],
+            columns=len(payload["columns"]),
+            relationship_count=len(payload["relationships"]),
+        )
     except Exception as e:
         update_job_status(job_id, "failed", progress=0)
         raise e

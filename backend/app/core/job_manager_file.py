@@ -172,10 +172,40 @@ def update_job_status(job_id: str, status: str, progress: int):
         _save_job(job_id, data)
 
 
+def _carry_table_registry(previous: Dict[str, Any], incoming: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep the multi-table registry when a progress save only replaces the primary table."""
+    if "tables" in incoming or not isinstance(previous.get("tables"), dict):
+        return incoming
+    tables = dict(previous["tables"])
+    primary = next((name for name, meta in tables.items() if meta.get("primary")), None)
+    if primary:
+        meta = dict(tables[primary])
+        columns = incoming.get("columns")
+        if columns is None and isinstance(incoming.get("data"), dict):
+            columns = list(incoming["data"].keys())
+        if columns is not None:
+            meta["columns"] = columns
+        if "rows" in incoming:
+            meta["rows"] = incoming["rows"]
+        elif isinstance(incoming.get("data"), dict):
+            meta["rows"] = len(next(iter(incoming["data"].values()), []))
+        tables[primary] = meta
+    merged = dict(incoming)
+    merged["tables"] = tables
+    if "relationships" in previous:
+        merged["relationships"] = previous["relationships"]
+    if "primary_table" in previous:
+        merged["primary_table"] = previous["primary_table"]
+    return merged
+
+
 def save_job_data(job_id: str, data: dict):
     """Save processed data for a job"""
     with _JOBS_LOCK:
         job = _load_job(job_id) or {}
+        previous = job.get("data")
+        if isinstance(previous, dict):
+            data = _carry_table_registry(previous, data)
         job["data"] = data
         job["status"] = "completed"
         job["progress"] = 100
@@ -199,6 +229,18 @@ def save_job_trace(job_id: str, trace_info: Dict[str, Any]):
         job = _load_job(job_id) or {}
         job["trace"] = trace_info
         _save_job(job_id, job)
+
+
+def save_job_relationships(job_id: str, relationships: list) -> bool:
+    """Persist confirmed table relationships on a job's data payload."""
+    with _JOBS_LOCK:
+        job = _load_job(job_id) or {}
+        data = job.get("data")
+        if not isinstance(data, dict):
+            return False
+        job["data"] = {**data, "relationships": relationships}
+        _save_job(job_id, job)
+        return True
 
 
 def save_analysis_trace(analysis_id: str, trace_info: Dict[str, Any]):

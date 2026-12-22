@@ -9,16 +9,45 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { Navbar } from '@/components/layout/Navbar';
-import { uploadFile } from '@/api/upload';
+import { uploadFiles, updateRelationships } from '@/api/upload';
+import type { MultiUploadResponse, TableInfo, TableRelationship } from '@/api/upload';
+import { Checkbox } from '@/components/ui/checkbox';
 import { startAnalysis } from '@/api/analyze';
 import { getJobStatus } from '@/api/status';
 import { backend } from '@/api/backend';
 import { getUserId } from '@/lib/sessionUtils';
 import { useAuth } from '@/hooks/useAuth';
 
+const VALID_EXTENSIONS = ['.csv', '.xlsx', '.xls', '.zip'];
+const VALID_MIME_TYPES = [
+  'text/csv',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/zip',
+  'application/x-zip-compressed',
+];
+const MAX_FILE_SIZE_MB = 50;
+const FOLDER_INPUT_PROPS = {
+  webkitdirectory: '',
+  directory: '',
+} as unknown as React.InputHTMLAttributes<HTMLInputElement>;
+
+const relationshipKey = (
+  rel: Pick<TableRelationship, 'from_table' | 'from_column' | 'to_table' | 'to_column'>
+) => `${rel.from_table}.${rel.from_column}->${rel.to_table}.${rel.to_column}`;
+
+interface PendingReview {
+  jobId: string;
+  tables: TableInfo[];
+  relationships: TableRelationship[];
+  sourceName: string;
+}
+
 export default function UploadPage() {
   const [isDragging, setIsDragging] = useState(false);
-  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [pendingReview, setPendingReview] = useState<PendingReview | null>(null);
+  const [relationshipChoices, setRelationshipChoices] = useState<Record<string, boolean>>({});
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [dbType, setDbType] = useState('postgresql');
@@ -29,6 +58,38 @@ export default function UploadPage() {
   const { toast } = useToast();
   const navigate = useNavigate();
   const { user } = useAuth();
+
+  const isValidFile = useCallback((file: File) => {
+    const lower = file.name.toLowerCase();
+    const isSupported =
+      VALID_MIME_TYPES.includes(file.type) || VALID_EXTENSIONS.some((ext) => lower.endsWith(ext));
+    if (!isSupported) return false;
+    if (file.size > MAX_FILE_SIZE_MB * 1024 * 1024) {
+      toast({
+        title: 'File too large',
+        description: `Maximum file size is ${MAX_FILE_SIZE_MB} MB. ${file.name} is ${(file.size / 1024 / 1024).toFixed(1)} MB.`,
+        variant: 'destructive',
+      });
+      return false;
+    }
+    return true;
+  }, [toast]);
+
+  const selectFiles = useCallback((incoming: FileList | File[] | null) => {
+    const list = Array.from(incoming ?? []).filter(
+      (file) => !file.name.startsWith('.') && isValidFile(file)
+    );
+    if (!list.length) {
+      toast({
+        title: 'Invalid file type',
+        description: 'Please upload CSV, Excel, or ZIP files.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    setSelectedFiles(list);
+    setPendingReview(null);
+  }, [isValidFile, toast]);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -43,66 +104,51 @@ export default function UploadPage() {
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    const file = e.dataTransfer.files[0];
-    if (file && isValidFile(file)) {
-      setUploadedFile(file);
-    } else {
-      toast({
-        title: 'Invalid file type',
-        description: 'Please upload a CSV or Excel file.',
-        variant: 'destructive',
-      });
-    }
-  }, [toast]);
+    selectFiles(e.dataTransfer.files);
+  }, [selectFiles]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file && isValidFile(file)) {
-      setUploadedFile(file);
-    } else {
-      toast({
-        title: 'Invalid file type',
-        description: 'Please upload a CSV or Excel file.',
-        variant: 'destructive',
-      });
-    }
+    selectFiles(e.target.files);
+    e.target.value = '';
   };
 
-  const MAX_FILE_SIZE_MB = 50;
-
-  const isValidFile = (file: File) => {
-    if (file.size > MAX_FILE_SIZE_MB * 1024 * 1024) {
-      toast({
-        title: 'File too large',
-        description: `Maximum file size is ${MAX_FILE_SIZE_MB} MB. Your file is ${(file.size / 1024 / 1024).toFixed(1)} MB.`,
-        variant: 'destructive',
-      });
-      return false;
-    }
-    const validTypes = [
-      'text/csv',
-      'application/vnd.ms-excel',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    ];
-    return validTypes.includes(file.type) || file.name.endsWith('.csv') || file.name.endsWith('.xlsx') || file.name.endsWith('.xls');
+  const startAnalysisForJob = async (jobId: string, sourceName: string) => {
+    const scopedUserId = getUserId(user?.id, user?.email ?? null);
+    const analysisRes = await startAnalysis(jobId, scopedUserId);
+    setUploadProgress(100);
+    toast({
+      title: 'File uploaded successfully!',
+      description: 'Starting analysis...',
+    });
+    navigate(`/analysis/${analysisRes.analysis_id}`, {
+      state: {
+        sourceName,
+        jobId,
+      },
+    });
   };
 
   const handleUpload = async () => {
-    if (!uploadedFile) return;
+    if (!selectedFiles.length) return;
 
+    const sourceName =
+      selectedFiles.length === 1
+        ? selectedFiles[0].name
+        : `${selectedFiles[0].name} +${selectedFiles.length - 1} more`;
     setIsUploading(true);
     setUploadProgress(0);
+    setPendingReview(null);
 
     const progressInterval = setInterval(() => {
       setUploadProgress((prev) => Math.min(prev + 5, 90));
     }, 300);
 
     try {
-      // Step 1: upload file to backend
-      const uploadRes = await uploadFile(uploadedFile);
+      // Step 1: upload file(s) to backend
+      const uploadRes = await uploadFiles(selectedFiles);
       const jobId = uploadRes.job_id;
 
-      // Step 2: poll job status until file is parsed
+      // Step 2: poll job status until files are parsed
       let attempts = 0;
       let jobDone = false;
       while (attempts < 120 && !jobDone) { // up to ~60s
@@ -125,28 +171,61 @@ export default function UploadPage() {
         throw new Error('File processing timed out');
       }
 
-      // Step 3: start analysis (EDA)
-      const scopedUserId = getUserId(user?.id, user?.email ?? null);
-      const analysisRes = await startAnalysis(jobId, scopedUserId);
-      clearInterval(progressInterval);
-      setUploadProgress(100);
-
-      toast({
-        title: 'File uploaded successfully!',
-        description: 'Starting analysis...',
-      });
-
-      // Step 4: navigate to analysis workspace with context
-      navigate(`/analysis/${analysisRes.analysis_id}`, {
-        state: {
-          sourceName: uploadedFile.name,
+      // Multi-table uploads pause here so the user can confirm inferred links.
+      const multi = uploadRes as Partial<MultiUploadResponse>;
+      if (multi.relationships && multi.relationships.length > 0) {
+        clearInterval(progressInterval);
+        setUploadProgress(100);
+        setRelationshipChoices(
+          Object.fromEntries(
+            multi.relationships.map((rel) => [relationshipKey(rel), rel.confirmed !== false])
+          )
+        );
+        setPendingReview({
           jobId,
-        },
-      });
+          tables: multi.tables ?? [],
+          relationships: multi.relationships,
+          sourceName,
+        });
+        toast({
+          title: 'Tables uploaded',
+          description: 'Review the detected table relationships to continue.',
+        });
+        return;
+      }
+
+      await startAnalysisForJob(jobId, sourceName);
     } catch (error) {
       clearInterval(progressInterval);
       toast({
         title: 'Upload failed',
+        description: error instanceof Error ? error.message : 'An error occurred',
+        variant: 'destructive',
+      });
+    } finally {
+      clearInterval(progressInterval);
+      setIsUploading(false);
+    }
+  };
+
+  const handleConfirmRelationships = async () => {
+    if (!pendingReview) return;
+    setIsUploading(true);
+    try {
+      await updateRelationships(
+        pendingReview.jobId,
+        pendingReview.relationships.map((rel) => ({
+          from_table: rel.from_table,
+          from_column: rel.from_column,
+          to_table: rel.to_table,
+          to_column: rel.to_column,
+          confirmed: relationshipChoices[relationshipKey(rel)] ?? true,
+        }))
+      );
+      await startAnalysisForJob(pendingReview.jobId, pendingReview.sourceName);
+    } catch (error) {
+      toast({
+        title: 'Could not start analysis',
         description: error instanceof Error ? error.message : 'An error occurred',
         variant: 'destructive',
       });
@@ -210,9 +289,10 @@ export default function UploadPage() {
             <TabsContent value="file">
               <Card>
                 <CardHeader>
-                  <CardTitle>Upload CSV or Excel File</CardTitle>
+                  <CardTitle>Upload CSV, Excel, or ZIP Files</CardTitle>
                   <CardDescription>
-                    Drag and drop your file or click to browse. Supports .csv, .xlsx, and .xls formats.
+                    Drag and drop one or more files, browse a folder, or upload a .zip archive.
+                    Supports .csv, .xlsx, .xls, and .zip formats.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-6">
@@ -224,22 +304,42 @@ export default function UploadPage() {
                     className={`
                       relative rounded-xl border-2 border-dashed p-12 transition-all duration-200 text-center
                       ${isDragging ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/50'}
-                      ${uploadedFile ? 'border-success bg-success/5' : ''}
+                      ${selectedFiles.length > 0 ? 'border-success bg-success/5' : ''}
                     `}
                   >
-                    {uploadedFile ? (
+                    {selectedFiles.length > 0 ? (
                       <div className="space-y-4">
                         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-success/10">
                           <Check className="h-8 w-8 text-success" />
                         </div>
                         <div>
-                          <p className="font-medium">{uploadedFile.name}</p>
-                          <p className="text-sm text-muted-foreground">
-                            {(uploadedFile.size / 1024 / 1024).toFixed(2)} MB
+                          <p className="font-medium">
+                            {selectedFiles.length === 1
+                              ? selectedFiles[0].name
+                              : `${selectedFiles.length} files selected`}
                           </p>
+                          {selectedFiles.length > 1 ? (
+                            <ul className="text-sm text-muted-foreground mt-1 max-h-24 overflow-y-auto">
+                              {selectedFiles.map((file, index) => (
+                                <li key={`${file.name}-${index}`}>
+                                  {file.name} · {(file.size / 1024 / 1024).toFixed(2)} MB
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-sm text-muted-foreground">
+                              {(selectedFiles[0].size / 1024 / 1024).toFixed(2)} MB
+                            </p>
+                          )}
                         </div>
-                        <Button variant="outline" onClick={() => setUploadedFile(null)}>
-                          Choose Different File
+                        <Button
+                          variant="outline"
+                          onClick={() => {
+                            setSelectedFiles([]);
+                            setPendingReview(null);
+                          }}
+                        >
+                          Choose Different Files
                         </Button>
                       </div>
                     ) : (
@@ -249,21 +349,36 @@ export default function UploadPage() {
                         </div>
                         <div className="mt-4">
                           <p className="font-medium">
-                            {isDragging ? 'Drop your file here' : 'Drag and drop your file here'}
+                            {isDragging ? 'Drop your files here' : 'Drag and drop your files here'}
                           </p>
                           <p className="text-sm text-muted-foreground mt-1">or</p>
                         </div>
-                        <Button variant="outline" className="mt-4" asChild>
-                          <label>
-                            Browse Files
-                            <input
-                              type="file"
-                              className="sr-only"
-                              accept=".csv,.xlsx,.xls"
-                              onChange={handleFileSelect}
-                            />
-                          </label>
-                        </Button>
+                        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                          <Button variant="outline" asChild>
+                            <label>
+                              Browse Files
+                              <input
+                                type="file"
+                                className="sr-only"
+                                accept=".csv,.xlsx,.xls,.zip"
+                                multiple
+                                onChange={handleFileSelect}
+                              />
+                            </label>
+                          </Button>
+                          <Button variant="outline" asChild>
+                            <label>
+                              Browse Folder
+                              <input
+                                type="file"
+                                className="sr-only"
+                                multiple
+                                onChange={handleFileSelect}
+                                {...FOLDER_INPUT_PROPS}
+                              />
+                            </label>
+                          </Button>
+                        </div>
                       </>
                     )}
                   </div>
@@ -284,21 +399,82 @@ export default function UploadPage() {
                     </div>
                   )}
 
-                  <Button
-                    className="w-full gradient-primary"
-                    size="lg"
-                    disabled={!uploadedFile || isUploading}
-                    onClick={handleUpload}
-                  >
-                    {isUploading ? (
-                      <>
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        Uploading...
-                      </>
-                    ) : (
-                      'Start Analysis'
-                    )}
-                  </Button>
+                  {!pendingReview && (
+                    <Button
+                      className="w-full gradient-primary"
+                      size="lg"
+                      disabled={!selectedFiles.length || isUploading}
+                      onClick={handleUpload}
+                    >
+                      {isUploading ? (
+                        <>
+                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                          Uploading...
+                        </>
+                      ) : (
+                        'Start Analysis'
+                      )}
+                    </Button>
+                  )}
+
+                  {pendingReview && (
+                    <div className="space-y-4 rounded-xl border p-4 text-left">
+                      <div>
+                        <h3 className="font-medium">Confirm table relationships</h3>
+                        <p className="text-sm text-muted-foreground">
+                          {pendingReview.tables.length} tables detected:{' '}
+                          {pendingReview.tables.map((table) => table.name).join(', ')}. Keep the
+                          inferred foreign-key links you want the analysis to use.
+                        </p>
+                      </div>
+                      <div className="space-y-2">
+                        {pendingReview.relationships.map((rel) => {
+                          const key = relationshipKey(rel);
+                          return (
+                            <label key={key} className="flex items-start gap-2 text-sm cursor-pointer">
+                              <Checkbox
+                                checked={relationshipChoices[key] ?? true}
+                                onCheckedChange={(checked) =>
+                                  setRelationshipChoices((prev) => ({
+                                    ...prev,
+                                    [key]: checked === true,
+                                  }))
+                                }
+                              />
+                              <span>
+                                <span className="font-mono">
+                                  {rel.from_table}.{rel.from_column}
+                                </span>
+                                {' → '}
+                                <span className="font-mono">
+                                  {rel.to_table}.{rel.to_column}
+                                </span>
+                                <span className="text-muted-foreground">
+                                  {' '}
+                                  ({Math.round(rel.confidence * 100)}% match)
+                                </span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                      <Button
+                        className="w-full gradient-primary"
+                        size="lg"
+                        disabled={isUploading}
+                        onClick={handleConfirmRelationships}
+                      >
+                        {isUploading ? (
+                          <>
+                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                            Starting...
+                          </>
+                        ) : (
+                          'Confirm & Start Analysis'
+                        )}
+                      </Button>
+                    </div>
+                  )}
                 </CardContent>
               </Card>
             </TabsContent>
