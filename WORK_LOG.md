@@ -1228,3 +1228,92 @@
 
 ---
 
+## Change 47 — Run part-A renderer (render_expected_a.py)
+
+**Why:**
+1. The benchmark answer key was not delivered; only `ground_truth.json` existed, so the analyst-facing `EXPECTED_ANALYSIS.md` was missing the DQ, revenue, channel, and retention sections
+2. `ground_truth.json` stores nested dicts/lists that do not map to readable tables without formatting helpers
+3. Part A needed to follow the established answer-key style (same money/pct/table helpers and section numbering) so the final document reads consistently
+
+**What:**
+1. `tools/render_expected_a.py`: renders sections 0-4 (canonical rules, DQ audit table, annual revenue view, monthly revenue, marketing efficiency, channel cohorts, retention/churn) from `ground_truth.json` into `tools/_state/expected_a.md`
+2. Output is UTF-8, 167 lines, and verified to contain all expected section headers
+3. No CSV re-parsing and no new state; the renderer reads only `ground_truth.json`
+
+**How:**
+1. Reuses the same `money`/`money2`/`pct`/`table` helpers used elsewhere in the workspace renderers
+2. Writes via `OUT.write_text(..., encoding="utf-8")` and prints line/char counts
+3. Section numbering continues the established 0..4 scheme so part B can append 5..9
+
+**Verified:**
+- `tools/render_expected_a.py` ran and produced `tools/_state/expected_a.md` (167 lines, 10,793 chars)
+- Output contains sections: `## 0. Canonical rules used for every number below`, `## 1. Data quality audit (expected findings)`, `## 2. Revenue performance`, `## 3. Marketing efficiency & channel economics`, `## 4. Retention, cohorts and churn`
+- File is valid UTF-8 (16 em-dashes; no replacement chars)
+
+---
+
+## Change 48 — Create part-B document expected_b.md (sections 5-9)
+
+**Why:**
+1. `ground_truth.json` also contains product, discount, support, anomaly, and forecast data that the answer key had no section for
+2. Those sections were lost when the dataset was reduced to per-part JSON intermediates (gt_part1/2/3) plus `ground_truth.json`
+3. The final `EXPECTED_ANALYSIS.md` must cover all benchmark questions in one document
+
+**What:**
+1. `tools/_state/expected_b.md`: sections 5-9 (products, discounts, support tickets, anomalies, forecast) with tables for top products, category performance, discount buckets, issue mix, priority mix, return/refund by year, marketing efficiency, and forecast values
+2. All values are taken directly from `ground_truth.json`; no recomputation
+3. The document is UTF-8 markdown at `tools/_state/expected_b.md`
+
+**How:**
+1. `tools/render_expected_b.py` generates the document from `ground_truth.json` using the same `table`/formatting helpers as part A
+2. Sections are numbered to continue part A's numbering (5..9) and end with the forecast method note
+3. The renderer was run and produced 137 lines, 4,748 chars; output verified against ground truth (no double-percent artifacts)
+
+**Verified:**
+- `tools/_state/expected_b.md` exists with sections `## 5. Products`, `## 6. Discounts`, `## 7. Support tickets`, `## 8. Anomalies`, `## 9. Forecast`
+- `tools/render_expected_b.py` was created and run; it regenerated `tools/_state/expected_b.md` (137 lines, 4,748 chars)
+- Spot-checked values match ground truth (e.g., top product P-1143 revenue $244,873, units 924, margin 45.1%; TikTok Nov 2025 spend $173,440.71; forecast Q1 2026 reference $963,690.93)
+
+---
+
+## Change 49 — Merge parts into EXPECTED_ANALYSIS.md
+
+**Why:**
+1. The answer key was split across two part files, so a single deliverable was needed
+2. The merge must preserve part A's content and append part B without duplicating or losing sections
+3. A single file makes the deliverable consumable by the analyst without managing two part files
+
+**What:**
+1. `EXPECTED_ANALYSIS.md` (project root) now contains part A (sections 0-4) followed by part B (sections 5-9), 305 lines
+2. All 10 section headers present: 0,1,2,3,4,5,6,7,8,9
+3. No content was reformatted or changed
+
+**How:**
+1. Concatenated part A (rstripped) with a blank line after its trailing `---` separator and part B
+2. No content was reformatted or changed (only concatenation)
+3. Re-ran after the part-B renderer fix so the merged file reflects the corrected part B
+
+**Verified:**
+- `EXPECTED_ANALYSIS.md` has 305 lines and section headers `## 0 ...` through `## 9 ...`
+
+---
+
+## Change 50 — Write BRIEF.md
+
+**Why:**
+1. The expected answer key references `BRIEF.md` as the analyst-facing task definition, but it did not exist
+2. The canonical rules and deliverables must be stated so the numbers in `EXPECTED_ANALYSIS.md` can be checked
+3. The dataset inventory (file, rows, known issues) helps the analyst validate the answer key before computing
+
+**What:**
+1. `BRIEF.md` (project root) documents the dataset inventory and the 10 canonical rules, plus the required deliverables
+2. It mirrors the canonical rules from section 0 of `EXPECTED_ANALYSIS.md`
+3. It covers the seven CSVs, their row counts, and the required deliverables (DQ memo, revenue, channel economics, retention, products, discounts, support, anomalies, forecast)
+
+**How:**
+1. Written as a concise markdown brief; rules mirror those in section 0 of `EXPECTED_ANALYSIS.md`
+2. No code was needed — this is a documentation deliverable
+3. `BRIEF.md` exists at the project root and covers dataset, canonical rules, and deliverables
+
+**Verified:**
+- `BRIEF.md` exists at the project root and covers dataset, canonical rules, and deliverables
