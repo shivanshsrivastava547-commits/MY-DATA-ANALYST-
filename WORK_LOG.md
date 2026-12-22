@@ -1439,3 +1439,27 @@
 - `backend/.venv/Scripts/python.exe -m unittest discover -s tests -v`: 51 tests OK (37 existing + 14 new evals tests: real and synthetic task derivation, grader kinds/boundaries/partial top-N/unhashable values, DQ normalization, benchmark pipeline scoring, run storage/comparison/regression detection, external JSON grading, CLI flags, LangSmith dataset sync idempotency/recreate, mocked experiment target/evaluator and error fallback)
 - Live headless benchmark run `python -m evals --tag after-fix`: 576/587 passed (score 0.9813), with revenue/channels/retention/products/discounts/support/anomalies/forecast all 1.000 and DQ 34/45; the only 11 failures are intentionally unpopulated DQ fields (`canonical_countries`, `canonical_channels`, `orders.currency_mix.USD/GBP/EUR/CAD`, `orders.status_mix.completed/returned/cancelled/refunded/pending`); result JSON 185 KB; direct comparison of the 489 non-DQ numeric leaves against `ground_truth.json` has 0 differences
 - Run comparison verified across changed `model`/`prompt_version`/`code_version` labels (delta 0.0000, version flags true); a mutated output regressed annual 2025 revenue and the P-1153 top-product cells and was listed under `regressed`; multi-table 13, DQ/API 7, metrics 9 and sandbox 8 tests remain green
+
+---
+
+## Change 56 - Structured analyst report builder with Markdown and PDF export
+
+**Why:**
+1. The benchmark defines an analyst deliverable layout (DQ memo, revenue, channels, retention, products, discounts, support, anomalies, forecast) with specific tables and charts; previously only raw DQ/metric JSON existed, so the agent could be graded but could not submit a real analyst report
+2. "What evals read" should be the same structured document the report renders from, so scoring and the delivered artifact cannot drift; rendered Markdown must never be the only source of truth
+3. The backend venv has no matplotlib/reportlab/weasyprint/kaleido, so `.md`/`.pdf` export had to work with the existing dependency set and no raster/browser toolchain
+
+**What:**
+1. `backend/app/core/report_builder.py`: canonical `normalize_dq` + `build_structured_output` (moved from `evals/pipeline.py`, which now imports them), `build_report` producing all 9 sections (paragraphs, bullets, 18 tables, 10 chart specs), benchmark-compatible formatting and findings, top-level gradeable `metrics`/`dq`/`meta`/`dataset` keys, self-contained SVG chart renderer, Markdown renderer and `export_report` writing `<stem>.json/.md/.pdf` + `<stem>_charts/*.svg`
+2. `backend/app/core/report_pdf.py`: dependency-free PDF 1.4 writer/renderer using built-in Helvetica fonts, page breaks, wrapped paragraphs/bullets, zebra-striped tables and vector bar/line charts with legends and ticks
+3. `backend/app/routers/reports.py` + `backend/app/main.py` + `evals/runner.py` + `backend/tests/test_report_builder.py`: `GET /reports/jobs/{job_id}` (cached/lazy structured report JSON), `/markdown`, `/pdf`, `/charts/{chart_id}`; `python -m evals --report-dir <dir>` writes the report next to eval results; 6 self-eval tests covering benchmark/synthetic exports, JSON grading parity, PDF structure, API and runner integration
+
+**How:**
+1. `build_report(structured)` consumes `{dataset, dq, metrics, meta}` and builds typed section blocks (paragraph/bullets/table/chart) with defensive `.get()` handling for sparse synthetic data; all table formatting is centralized in `format_cell` (int/num/pct/usd/ratio/payback/hours, mixed DQ percent rows via `_fmt`), and report JSON keeps `metrics`/`dq` at root so `grade_structured(report, tasks)` returns identical scores to grading the source structured output
+2. Charts are stored as data specs (`labels`, `series`, `unit`, `chart_type`) and rendered twice: SVG strings for Markdown/API/file assets and PDF vector primitives (bars as filled rectangles, lines as strokes, 5 y-ticks, Unicode normalized to ASCII so built-in Type1 fonts never break); PDF uses classic xref/trailer layout and a `Page X of Y` footer
+3. API endpoints reuse the job cache (`job["dq"]`, `job["metrics"]`) and persist lazily computed reports, returning 404 for missing jobs and 422 for legacy single-table jobs; Markdown chart links point at `/reports/jobs/{id}/charts/{chart_id}`; eval runner builds/exports the report only when `--report-dir` is passed so default run output is unchanged, and stores artifact paths + section ids under `result["report"]`
+
+**Verified:**
+- `backend/.venv/Scripts/python.exe -m unittest discover -s tests -v`: 57 tests OK (51 existing + 6 new report tests: benchmark 9-section layout, 10 chart specs/SVGs, table values against ground truth, grade parity 576/587 with identical summary, file export and PDF validity, synthetic pipeline export, report API lazy cache/markdown/chart/PDF/404/422, eval runner `--report-dir` and CLI flag)
+- Live headless run `python -m evals --tag item6-report --report-dir <temp> --no-compare`: 576/587 (0.9813), all non-DQ sections 1.000, DQ 34/45 (same 11 known gaps), stored run JSON 190,858 bytes with `report.sections`, artifacts `<run_id>.json` 82,998 bytes + `.md` 12.2 KB + `.pdf` 128,078 bytes (9 pages) + 10 SVGs
+- Report JSON re-graded through `python -m evals --structured <report>.json`: same 0.9813 (576/587); synthetic sparse 7-table fixture exports a 7-page PDF and gradeable JSON; benchmark PDF validated (`%PDF-1.4`, xref offset, `/Type /Page`, title/page text, `%%EOF`)

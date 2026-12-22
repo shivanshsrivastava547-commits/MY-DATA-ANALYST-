@@ -127,6 +127,7 @@ def run_eval(
     experiment_prefix: str | None = None,
     tasks: list[dict[str, Any]] | None = None,
     structured_output: str | Path | dict[str, Any] | None = None,
+    report_dir: str | Path | None = None,
     pipeline_fn=run_benchmark_pipeline,
     langsmith_client: Any = None,
     evaluate_fn: Any = None,
@@ -173,6 +174,17 @@ def run_eval(
         "results": graded["results"],
         "output": structured,
     }
+
+    if report_dir is not None:
+        from app.core.report_builder import build_report, export_report
+
+        report_dir = Path(report_dir) if isinstance(report_dir, str) else report_dir
+        report = build_report(structured)
+        report_artifacts = export_report(report, report_dir, stem=run_id)
+        result["report"] = {
+            "artifacts": report_artifacts,
+            "sections": [section.get("id") for section in report.get("sections") or []],
+        }
 
     if baseline is not None or (compare_latest and save):
         base = _load_baseline(out_dir if save else None, baseline, exclude_run_id=run_id)
@@ -224,6 +236,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--code-version", default=None, help="Code version label (default: git HEAD)")
     parser.add_argument("--structured", default=None,
                         help="Grade an existing structured-output JSON instead of running the pipeline")
+    parser.add_argument("--report-dir", default=None,
+                        help="Also write the analyst report (.md/.pdf/.json + SVG charts) to this directory")
     parser.add_argument("--compare", default=None, help="Baseline run id or result JSON path")
     parser.add_argument("--no-compare", action="store_true", help="Do not auto-compare with the latest run")
     parser.add_argument("--no-save", action="store_true", help="Do not write the result JSON")
@@ -247,6 +261,7 @@ def main(argv: list[str] | None = None) -> int:
         prompt_version=args.prompt_version,
         code_version=args.code_version,
         structured_output=args.structured,
+        report_dir=args.report_dir,
         baseline=args.compare,
         compare_latest=not args.no_compare,
         save=not args.no_save,
