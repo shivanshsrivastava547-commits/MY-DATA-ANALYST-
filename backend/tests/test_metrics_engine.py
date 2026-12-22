@@ -10,6 +10,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -24,6 +25,7 @@ from app.core import job_manager_file as jm
 from app.core import metric_engine
 from app.core.metric_engine import compute_metrics, load_ruleset, unwrap_metrics
 from app.core.multi_table import build_job_data
+from app.core.security import TokenData, get_current_user
 from app.routers import metrics as metrics_router
 
 BENCHMARK_DIR = Path(__file__).resolve().parents[2] / "benchmark_harbor_hearth" / "data"
@@ -513,6 +515,9 @@ class MetricApiTests(unittest.TestCase):
         jm.JOBS_DIR = Path(self._tmp)
         self.app = FastAPI()
         self.app.include_router(metrics_router.router, prefix="/metrics")
+        self.app.dependency_overrides[get_current_user] = lambda: TokenData(
+            user_id="u1", email="u1@x.com", exp=datetime(2030, 1, 1)
+        )
         self.client = _SyncAsgiClient(self.app)
 
     def tearDown(self):

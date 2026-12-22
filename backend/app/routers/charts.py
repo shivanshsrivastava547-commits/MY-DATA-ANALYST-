@@ -1,9 +1,10 @@
 # app/routers/charts.py
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from time import perf_counter
 from app.agents.chart_agent import generate_charts
 from app.core.job_manager_file import get_analysis, save_analysis_trace
+from app.core.security import TokenData, ensure_record_access, get_current_user
 from app.core import flow as flow_trace
 from app.core.tracing import add_trace_metadata, add_trace_tags, elapsed_ms, traced
 
@@ -49,10 +50,11 @@ def _create_charts_traced(analysis_id: str):
 
 
 @router.post("")
-def create_charts(request: ChartRequest):
+def create_charts(request: ChartRequest, token_data: TokenData = Depends(get_current_user)):
     analysis = get_analysis(request.analysis_id)
     if not analysis:
         raise HTTPException(status_code=404, detail="Analysis not found")
+    ensure_record_access(analysis, token_data)
 
     # Charts are a child span of the flow root; the root itself is finalised
     # later (when insights are ready) because LangSmith allows a single update.
@@ -67,9 +69,12 @@ def create_charts(request: ChartRequest):
 
 
 @router.get("/{analysis_id}")
-def get_charts(analysis_id: str):
+def get_charts(analysis_id: str, token_data: TokenData = Depends(get_current_user)):
     analysis = get_analysis(analysis_id)
-    if not analysis or "charts" not in analysis:
+    if not analysis:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+    ensure_record_access(analysis, token_data)
+    if "charts" not in analysis:
         raise HTTPException(status_code=404, detail="Charts not available yet")
 
     return {

@@ -1,9 +1,10 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import Response
 import json
 import pandas as pd
 import numpy as np
-from app.core.job_manager_file import get_analysis, get_job_data
+from app.core.job_manager_file import get_analysis, get_job, get_job_data
+from app.core.security import TokenData, ensure_record_access, get_current_user
 from app.core import flow as flow_trace
 from app.core.tracing import add_trace_metadata, add_trace_tags, traced
 
@@ -51,10 +52,11 @@ def _export_analysis_traced(analysis_id: str, analysis: dict):
 
 
 @router.get("/analysis/{analysis_id}")
-def export_analysis(analysis_id: str):
+def export_analysis(analysis_id: str, token_data: TokenData = Depends(get_current_user)):
     analysis = get_analysis(analysis_id)
     if not analysis:
         raise HTTPException(status_code=404, detail="Analysis not found")
+    ensure_record_access(analysis, token_data)
 
     flow = flow_trace.for_analysis(analysis_id, analysis)
     with flow_trace.bind(flow):
@@ -62,11 +64,12 @@ def export_analysis(analysis_id: str):
 
 
 @router.get("/python/{analysis_id}")
-def export_python_code(analysis_id: str):
+def export_python_code(analysis_id: str, token_data: TokenData = Depends(get_current_user)):
     """Generate Python code to reproduce the analysis"""
     analysis = get_analysis(analysis_id)
     if not analysis:
         raise HTTPException(status_code=404, detail="Analysis not found")
+    ensure_record_access(analysis, token_data)
 
     job_id = analysis.get("job_id")
     if not job_id:
@@ -210,14 +213,16 @@ print("\\nCleaned data saved to 'cleaned_data.csv'")
 
 
 @router.get("/preview/{analysis_id}")
-def preview_data(analysis_id: str, limit: int = 100):
+def preview_data(analysis_id: str, limit: int = 100, token_data: TokenData = Depends(get_current_user)):
     analysis = get_analysis(analysis_id)
     if not analysis:
         raise HTTPException(status_code=404, detail="Analysis not found")
+    ensure_record_access(analysis, token_data)
 
     job_id = analysis.get("job_id")
     if not job_id:
         raise HTTPException(status_code=404, detail="Job not found for analysis")
+    ensure_record_access(get_job(job_id), token_data)
 
     job = get_job_data(job_id)
     if not job or "data" not in job:

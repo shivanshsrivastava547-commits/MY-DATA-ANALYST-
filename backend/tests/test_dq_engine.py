@@ -9,6 +9,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -23,6 +24,7 @@ from fastapi import FastAPI
 from app.core import dq_explain
 from app.core import job_manager_file as jm
 from app.core.dq_engine import build_dq_report, load_job_tables, run_dq
+from app.core.security import TokenData, get_current_user
 from app.routers import dq as dq_router
 from app.routers import upload as upload_router
 
@@ -198,6 +200,9 @@ class DqApiTests(unittest.TestCase):
         self.app = FastAPI()
         self.app.include_router(upload_router.router, prefix="/upload")
         self.app.include_router(dq_router.router, prefix="/dq")
+        self.app.dependency_overrides[get_current_user] = lambda: TokenData(
+            user_id="u1", email="u1@x.com", exp=datetime(2030, 1, 1)
+        )
         self.client = _SyncAsgiClient(self.app)
 
     def tearDown(self):

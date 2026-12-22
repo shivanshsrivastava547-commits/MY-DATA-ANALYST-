@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -25,6 +26,7 @@ from app.celery_app import celery_app
 from app.core import job_manager_file as jm
 from app.core import pipeline as pipeline_core
 from app.core.multi_table import build_job_data
+from app.core.security import TokenData, get_current_user
 from app.routers import pipeline as pipeline_router
 
 try:
@@ -264,6 +266,9 @@ class PipelineApiTests(unittest.TestCase):
         jm.JOBS_DIR = Path(self._tmp)
         self.app = FastAPI()
         self.app.include_router(pipeline_router.router, prefix="/pipeline")
+        self.app.dependency_overrides[get_current_user] = lambda: TokenData(
+            user_id="u1", email="u1@x.com", exp=datetime(2030, 1, 1)
+        )
         self.client = _SyncAsgiClient(self.app)
         self.job_id = "pipe-api"
         payload = _payload_from_tables(_synthetic_tables())

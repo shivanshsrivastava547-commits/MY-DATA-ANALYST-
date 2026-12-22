@@ -15,6 +15,9 @@ import Upload from '@/pages/Upload';
 import AnalysisWorkspace from '@/pages/AnalysisWorkspace';
 import Profile from '@/pages/Profile';
 import NotFound from '@/pages/NotFound';
+import RulesEditor from '@/pages/RulesEditor';
+import EvalsDashboard from '@/pages/EvalsDashboard';
+import ReportPreview from '@/pages/ReportPreview';
 
 const queryClient = new QueryClient();
 
@@ -63,6 +66,9 @@ function AppRoutes() {
       <Route path="/analyses" element={<ProtectedRoute><Analyses /></ProtectedRoute>} />
       <Route path="/upload" element={<ProtectedRoute><Upload /></ProtectedRoute>} />
       <Route path="/analysis/:id" element={<ProtectedRoute><AnalysisWorkspace /></ProtectedRoute>} />
+      <Route path="/rules" element={<ProtectedRoute><RulesEditor /></ProtectedRoute>} />
+      <Route path="/evals" element={<ProtectedRoute><EvalsDashboard /></ProtectedRoute>} />
+      <Route path="/reports" element={<ProtectedRoute><ReportPreview /></ProtectedRoute>} />
       <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
       <Route path="*" element={<NotFound />} />
     </Routes>

@@ -30,6 +30,7 @@ from typing import Any
 from app.celery_app import celery_app
 from app.core import job_manager_file as jm
 from app.core import metric_engine, observability
+from app.core import storage as table_storage
 from app.core.dq_engine import build_dq_report, load_job_tables
 from app.core.report_builder import (
     build_report,
@@ -186,6 +187,31 @@ def _stage_profile(ctx: dict[str, Any]) -> dict[str, Any]:
 def _stage_clean(ctx: dict[str, Any]) -> dict[str, Any]:
     engine = _prepared_engine(ctx)
     orders = engine.orders
+    intermediates = table_storage.save_intermediates(
+        ctx["job_id"],
+        "clean",
+        {
+            "orders": orders[[
+                column for column in (
+                    "id", "order_dt", "month", "status", "customer_mapped",
+                    "is_orphan", "revenue_usd", "total_qty", "is_bulk",
+                ) if column in orders.columns
+            ]],
+            "items": engine.items[[
+                column for column in (
+                    "order_id", "product_id", "order_dt", "status", "qty",
+                    "price", "discount", "net_usd",
+                ) if column in engine.items.columns
+            ]],
+            "tickets": engine.tickets[[
+                column for column in (
+                    "created_dt", "issue_norm", "priority_norm", "status_norm",
+                    "res", "csat_num",
+                ) if column in engine.tickets.columns
+            ]],
+        },
+        base_dir=jm.JOBS_DIR,
+    )
     return {
         "orders_after_cleaning": int(len(orders)),
         "completed_orders": int(orders["status"].isin(ctx["rules"]["statuses"]["revenue"]).sum()),
@@ -194,6 +220,7 @@ def _stage_clean(ctx: dict[str, Any]) -> dict[str, Any]:
         "tickets_rows": int(len(engine.tickets)),
         "orphan_orders": int(orders["is_orphan"].sum()),
         "remaining_duplicate_order_ids": int(orders["id"].duplicated().sum()),
+        "intermediates": intermediates,
     }
 
 

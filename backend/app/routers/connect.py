@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field, ConfigDict
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.exc import SQLAlchemyError
@@ -9,6 +9,7 @@ import uuid
 from datetime import date, datetime, time
 from decimal import Decimal
 from app.core.config import settings
+from app.core.security import TokenData, get_current_user
 from app.core.tracing import add_trace_metadata, add_trace_tags, traced
 
 router = APIRouter()
@@ -64,7 +65,7 @@ class ConnectRequest(BaseModel):
 
 @router.post("")
 @traced(name="api.connect_database", run_type="chain", process_inputs=_trace_connect_inputs)
-def connect_database(request: ConnectRequest):
+def connect_database(request: ConnectRequest, token_data: TokenData = Depends(get_current_user)):
     if not request.connection_string:
         raise HTTPException(status_code=400, detail="connection_string is required")
 
@@ -115,7 +116,7 @@ class LoadTableRequest(BaseModel):
 
 @router.post("/load-table")
 @traced(name="api.load_table", run_type="chain", process_inputs=_trace_load_table_inputs)
-def load_table(request: LoadTableRequest):
+def load_table(request: LoadTableRequest, token_data: TokenData = Depends(get_current_user)):
     if not request.connection_string or not request.table:
         raise HTTPException(status_code=400, detail="connection_string and table are required")
 

@@ -1602,3 +1602,95 @@
 - `backend/.venv/Scripts/python.exe -m unittest discover -s tests -p test_observability.py -v`: 3 tests OK (9 synthetic stages runs=1 completed=1 error_rate 0 with avg/max latency; second run cache_hits=1 and runs stay 1; fake LLM calls show requests 2, provider calls 3, errors 1, fallbacks 1, tokens 500, cost > 0 with per-stage dq explanation 1/0/1 and chat reply 1/1/2 error_rate 0.5; failed forecast records failed=1, error_rate 1, blocked report=1 and event error text; summary JSON and dashboard HTML contain stages, LLM stage names, job id and cost/error labels)
 - Full backend suite: 85 tests OK (~90s: 63 existing + anomaly 7 + LLM reliability 5 + pipeline 4 + validation 3 + observability 3)
 - Live benchmark eval: 576/587 (0.9813) unchanged; report 99,499-byte JSON, 14.5 KB Markdown, 144,599-byte 10-page PDF, 11 SVG charts with anomaly detector table present; full benchmark DAG via Celery task in a temp jobs dir: all 9 stages completed in 12.71s (profile 3.65s, clean 1.56s, validate 0.09s 5/5 gates, compute 4.28s, charts 0.31s, narrative 0.0001s, forecast 0.0001s, report 2.16s), resumed with all stages cached in 0.83s; observability showed runs=1 and cache_hits=1 per stage
+---
+
+## Change 63 - DuckDB/Postgres persisted table storage, Parquet intermediates and jobs retention cleanup
+
+**Why:**
+1. Every upload saved the full tabular data inside `<JOBS_DIR>/<job_id>.json` (benchmark payload ~10.4 MB JSON), so status/metadata updates rewrote huge files and job storage could not scale
+2. Large tables belong in an analytical store (DuckDB locally or Postgres/SQL in production), while pipeline intermediates (cleaned frames) belong in columnar Parquet files
+3. `jobs_data` had no lifecycle management, so old job JSON, tables, Parquet intermediates and report artifacts accumulated forever
+
+**What:**
+1. `backend/app/core/storage.py`: `DuckDBBackend` (native DuckDB tables + `job_table_index` catalog in `jobs_data/catalog.duckdb`, Parquet fallback for unusual dtypes), `SQLBackend` for Postgres/SQLAlchemy (`JOBS_STORAGE_BACKEND=postgres`, `JOBS_STORAGE_SQL_URL`/`DATABASE_URL`), native DuckDB Parquet writer `_write_parquet`, `persist_job_payload` / `hydrate_job_payload`, `save_intermediates`, `storage_stats`, `cleanup_expired_jobs`
+2. `backend/app/core/job_manager_file.py`: `save_job_data` persists tables through storage and writes only small stub JSON markers; public `get_job`/`get_job_data` transparently hydrate the original `job["data"]` shape while metadata/status/trace/DQ/metrics/report writes use raw (`hydrate=False`) loads so large tables are never re-embedded; `JOBS_DIR` now respects `settings.JOBS_DATA_DIR`
+3. `backend/app/core/config.py`, `backend/.env.example`, `backend/requirements.txt`, `backend/app/routers/storage.py`, `backend/app/main.py`, `backend/app/core/pipeline.py`, `backend/tests/test_storage.py`: storage/retention settings (`JOBS_STORAGE_BACKEND`, `JOBS_STORAGE_SQL_URL`, `JOBS_RETENTION_DAYS`), DuckDB + pytest pins, `GET /storage/stats`, `POST /storage/cleanup`, clean-stage Parquet intermediates (`intermediates/<job>/clean/{orders,items,tickets}.parquet`), and 7 self-eval tests
+
+**How:**
+1. `persist_job_payload` extracts primary/legacy data and non-primary registry tables, writes DataFrames to DuckDB tables named `jobdata_<hash>` (or SQL tables via `DataFrame.to_sql`) keyed by `(job_id, table_key)`, and replaces payload table data with `{"__table_storage__": {key, rows, columns, backend}}`; non-table keys and registry metadata stay in JSON, and hydration loads each marker back into the exact original dict-of-lists structure. JSON backend (`JOBS_STORAGE_BACKEND=json`) remains as a fallback
+2. Intermediates are written as Parquet using DuckDB `COPY (SELECT * FROM _frame) TO ... (FORMAT PARQUET)` (no PyArrow dependency; PyArrow 27 was incompatible with pinned NumPy 1.26); `cleanup_expired_jobs` uses job JSON mtime against `JOBS_RETENTION_DAYS` (0 disables), removes expired job JSON, linked analysis JSON, pipeline state, reports/intermediates/datasets dirs, orphan old artifact dirs and backend tables, supports `dry_run`, and returns deleted counts/paths
+3. Storage operations should preserve prior APIs: `test_sandbox` byte-for-byte data comparison, DQ/metrics/report hydration, multi-table registry/progress saves and legacy payloads all keep working; storage routers expose stats/cleanup for operations; DuckDB table writes/reads are guard-railed by a process lock and each operation closes its connection
+
+**Verified:**
+- `backend/.venv/Scripts/python.exe -m unittest discover -s tests -p test_storage.py -v`: 7 tests OK (DuckDB roundtrip preserves synthetic payload JSON and markers; status/relationship writes keep small JSON; legacy single-table roundtrip and JSON fallback; Parquet intermediates readable through DuckDB with exact rows/columns; SQL/Postgres backend roundtrip + cleanup dropping 7 SQL tables; retention cleanup dry-run/disabled/real with job+analysis+pipeline+report+intermediate removal keeping fresh job/tables; storage API stats/cleanup)
+- Benchmark Harbor & Hearth storage smoke: payload JSON 10,390,279 bytes -> job JSON 7,620 bytes (1364x smaller); save 2.07s, hydrate 2.30s, catalog 5.26 MB with 7 persisted tables and hydrated row counts/columns matching
+- Regression checks: `test_multi_table.py` 13 tests OK, `test_dq_engine.py` 7 tests OK, `test_sandbox.py` 8 tests OK, `test_pipeline.py` 4 tests OK (Parquet intermediate stage included)
+---
+
+## Change 64 - Frontend multi-table relationship builder, DQ review table, rules editor, eval dashboard and report preview
+
+**Why:**
+1. The backend now produces relationships, DQ findings, rulesets, eval runs and analyst reports, but the React app only exposed single-flow upload/analysis views and could not review or operate those artifacts
+2. Users needed to confirm/reject inferred relationships and add manual links, accept/reject DQ findings, edit validated metric rules, inspect benchmark scores per section, and preview/export the structured report
+3. Existing analysis workspace behavior had to stay intact while adding new tabs/pages and API clients, and the frontend build had to remain TypeScript-clean
+
+**What:**
+1. Backend support: DQ decisions persisted independently from the deterministic report (`PUT /dq/jobs/{job_id}/decisions`, `GET /dq/jobs/{job_id}` returns `decisions`, `save_job_dq_decisions`), validated ruleset save (`PUT /metrics/rulesets/{name}` via `validate_ruleset_data` + atomic `save_ruleset`), eval results API (`GET /evals/runs`, `GET /evals/runs/{run_id}` in `core/eval_results.py` + `routers/evals.py`), and `job_id` added to `GET /analyze/{analysis_id}`
+2. New React API clients (`api/dq.ts`, `api/rules.ts`, `api/evals.ts`, `api/reports.ts`) and UI: `components/dq/DqFindingsPanel.tsx` (findings table with Accept/Reject persistence and AI explanation), `pages/RulesEditor.tsx` (ruleset select, JSON editor, reset/save with validation errors), `pages/EvalsDashboard.tsx` (recent runs, overall progress, per-section/per-kind score bars, comparison delta/improvements/regressions), `pages/ReportPreview.tsx` (job report preview with formatted tables, authenticated chart blobs, Markdown/PDF downloads)
+3. Wiring: routes `/rules`, `/evals`, `/reports` in `App.tsx`; navbar links; `Upload.tsx` relationship builder now has Accept/Reject buttons, row reasoning and a custom relationship builder (from/to table+column selects, duplicate/self-link validation); `AnalysisWorkspace.tsx` gains a Data Quality tab and Report Preview link
+
+**How:**
+1. DQ decisions are stored top-level as `job["dq_decisions"]` keyed by finding index with values `pending|accepted|rejected`; the endpoint validates every index against `len(report["issues"])` and every value, leaving the cached DQ report untouched; frontend keeps optimistic UI state and reverts/toasts on save failure
+2. Rules editor loads `GET /metrics/rulesets/{name}` into a monospace JSON textarea; saving parses JSON client-side, sends `{rules}` to the validated PUT endpoint, which checks all 18 required sections and non-empty name/version, atomically writes YAML/JSON under `app/rules/`, reloads it and returns the saved detail. Eval dashboard reads only summarized run JSON from `evals/results` newest-first, tolerates corrupt files, and never exposes arbitrary paths (safe run-id regex, 404 missing, 422 invalid)
+3. Report preview fetches structured report JSON and renders paragraph/bullet/table/chart blocks with backend formatting rules; charts are fetched as authenticated blob SVGs and converted to object URLs (so protected endpoints work with `<img>`), then revoked on cleanup; PDF/Markdown downloads use authenticated blob responses and anchor downloads. Relationship builder keeps inferred relationships editable as before and adds manual rows with confidence 1.0 (`Added manually`) before sending the full decision list to the existing `PUT /upload/jobs/{id}/relationships`
+
+**Verified:**
+- Frontend: `npx tsc --noEmit -p tsconfig.app.json` exit 0; `npm run build` succeeded (1859 modules transformed, Vite production bundle generated)
+- `backend/.venv/Scripts/python.exe -m unittest discover -s tests -p test_frontend_api.py -v`: 3 tests OK (DQ accept/reject persistence + invalid index/value 422 + 404; rules list/save/reload/bulk_threshold update + missing section 422 + invalid name 422 + built-in rules unchanged; eval runs newest-first listing, per-section scores/comparison summary, detail endpoint, corrupt files ignored, invalid/missing run handling)
+- End-to-end UI flow covered by existing report/dq/metrics tests: report JSON/Markdown/PDF/chart endpoints already validated in report builder tests; relation update endpoint validated by multi-table tests
+---
+
+## Change 65 - Auth coverage audit: every endpoint requires a user and resources are user-scoped
+
+**Why:**
+1. Only `/analyze/{id}` GET/chat, `/auth/me` and `/status/analyses` required `Depends(get_current_user)`; upload, DQ, metrics, reports, forecast, anomalies, pipeline, storage, evals, observability, connect, charts, dashboard, export and insights were callable without a token
+2. Job/analysis records had no ownership check on most endpoints, so any caller (or any authenticated user) could read or mutate another user's data, rulesets, reports or artifacts
+3. The audit needed to close these gaps without breaking existing flows: uploads/analyses create owner ids, legacy unowned records stay usable by authenticated users, and tests/client requests must continue to work with auth
+
+**What:**
+1. `backend/app/core/security.py`: `current_user_key(token_data)` (canonical `auth_<user_id>` owner) and `ensure_record_access(record, token_data)` returning HTTP 403 for other owners while allowing legacy unowned records; `create_job(job_id, user_id=...)` in `job_manager_file.py` stores owner; `get_job_meta` added for fast status/ACL checks without hydrating tables
+2. All routers now require `Depends(get_current_user)` on every non-public endpoint: upload (POST `/upload`, `/multi`, schema, relationships), analyze (`POST`, approve-cleaning), charts, dashboard, export, insights, connect, dq, metrics (rulesets + job endpoints), reports, forecast, anomalies, pipeline, observability, storage, evals and status (job/analysis status); upload stores owner, analyze derives owner from token (ignores spoofed `request.user_id`), and job/analysis endpoints call `ensure_record_access` before any work
+3. `data-weaver-ai` frontend already sends the Bearer token through its axios interceptor (including report chart/download blobs); tests updated with auth dependency overrides, plus `backend/tests/test_auth_coverage.py` route-audit and ownership tests; `/auth/signup`, `/auth/login` and `/health` remain public
+
+**How:**
+1. Auth dependency audit: `test_auth_coverage.py` walks every FastAPI `APIRoute` in `app.main.app` recursively through `dependant.dependencies` and asserts `get_current_user` is required, allowing only `/auth/signup`, `/auth/login`, `/health`, OpenAPI/docs paths (>30 routes checked, 0 unprotected)
+2. Ownership model: new jobs created via upload store `user_id = auth_<jwt user id>`; analyses store the token-derived owner regardless of client-supplied `user_id`; `ensure_record_access` accepts owner ids `auth_<id>`, raw `<id>` or `email_<email>` for legacy compatibility and raises 403 otherwise. Upload/relationship/schema/DQ/metrics/report/forecast/anomaly/pipeline/status endpoints fetch the job/analysis and check ownership before doing expensive compute or revealing data
+3. Status list endpoint now uses `jm.JOBS_DIR` (instead of hard-coded `./jobs_data`) and filters by `current_user_key`; storage/observability/evals/ruleset endpoints are auth-gated shared operations; tests override `get_current_user` for in-process ASGI clients, while real requests without a token return 401 and cross-user requests return 403
+
+**Verified:**
+- `backend/.venv/Scripts/python.exe -m unittest discover -s tests -p test_auth_coverage.py -v`: 2 tests OK (route audit: every non-public route requires auth; full cross-user test: upload creates owned job for A, missing token returns 401 on upload/metrics/observability/storage/evals/rulesets/connect, B receives 403 on 13 job endpoints and 13 analysis endpoints, A receives 200, `/status/analyses` returns only own analyses, spoofed `request.user_id` on `POST /analyze` still stores owner `auth_user-a`)
+- Updated existing API tests with auth overrides: `test_dq_engine.py` 7 OK, `test_multi_table.py` 13 OK, `test_metrics_engine.py` 9 OK, `test_frontend_api.py` 3 OK
+- Public surface intentionally limited to signup/login, `/health` and API docs; frontend axios interceptor already attaches `Authorization: Bearer` for all API calls including report preview chart/downloads
+---
+
+## Change 66 - Pytest/CI suite with deterministic canonical-rule tests and nightly end-to-end eval
+
+**Why:**
+1. Benchmark checks lived in unittest modules and ad-hoc scripts, so there was no single `pytest` entrypoint, no canonical-rule test set covering every business rule explicitly, and no CI workflow guarding changes
+2. Regressions needed automatic push/PR checks (backend tests plus frontend typecheck/build) and a scheduled nightly end-to-end Harbor & Hearth run that fails when the score drops below a threshold
+3. The deterministic rule tests had to run offline without LLM/network credentials and stay fast enough for CI while still checking the real benchmark dataset parity
+
+**What:**
+1. `pytest.ini`, `backend/tests/conftest.py`, `backend/tests/test_canonical_rules.py`: root pytest configuration (testpaths, pythonpath), offline session fixtures (`synthetic_tables`, `benchmark_frames`), and 18 deterministic tests covering customer dedupe/earliest valid date/tie id, order dedupe/invalid dates, item validation/blank discount, status/return scope, order-month FX/blank currency/net revenue formula, reusable bulk threshold, new-customer CAC/LTV12/payback, retention/churn cutoff, promotions/discount buckets, products/margins/returns/launches, support SLA/CSAT/ticket rate, anomaly spend spike/adjustments/bulk/return rates/detector, forecast reference/simple YoY/acceptance/timeseries, traceability/rules hash, ruleset/DQ validation, benchmark 489-leaf parity + validation gates, and eval result/min-score behavior
+2. `evals/runner.py`: `--min-score` CLI gate that exits non-zero when the overall score is below the threshold (text and `--json` output modes), with pytest coverage for pass/fail/default
+3. `.github/workflows/ci.yml`, `.github/workflows/nightly-eval.yml`, `backend/requirements.txt`, `README.md`: CI runs pytest + frontend `tsc` + Vite build on push/PR; nightly workflow (cron `0 2 * * *` + manual dispatch) runs end-to-end eval with report export, score gate `0.95`, and artifact upload; pytest/pytest-asyncio pinned; testing/CI commands documented
+
+**How:**
+1. `conftest.py` sets `LANGSMITH_TRACING=false`/`LANGCHAIN_TRACING_V2=false` before app imports, adds repo root/backend/tests to `sys.path`, and exposes reusable fixtures; canonical tests exercise `prepare_engine`, `compute_metrics`, `run_dq`, anomaly/forecast modules and validation gates directly (no server, LLM, or network); the benchmark test compares all 489 non-DQ answer-key leaves with the same tolerance used by the eval harness and asserts validation gates pass 5/5
+2. Pytest root config discovers both existing unittest classes and new pytest-style functions (`testpaths=backend/tests`, `pythonpath=. backend backend/tests`), so `pytest` from the repo root runs the entire suite uniformly. The CI workflow has separate `backend-pytest` (Python 3.11, pip cache) and `frontend-build` (Node 20, `npm ci`, `tsc --noEmit`, `npm run build`) jobs
+3. Nightly workflow runs `python -m evals --tag nightly --out-dir evals/results --report-dir evals/reports --min-score 0.95 | tee nightly_eval.log`, then uploads results, report artifacts and log with 14-day retention; `--min-score` compares `summary.overall.score` and returns 1 (printing `threshold failed`) below threshold, leaving default behavior unchanged when omitted
+
+**Verified:**
+- `python -m pytest` from repo root: **115 passed + 18 subtests** in 188.19s (all existing unittest tests across storage/frontend/auth/pipeline/report/evals/etc plus 18 new canonical-rule tests), only 2 pre-existing Pydantic/SQLAlchemy deprecation warnings
+- `python -m pytest backend/tests/test_canonical_rules.py`: 18 passed in 20.5s, including benchmark answer-key parity (0 diffs) and validation gates 5/5
+- `python -m evals --tag nightly-gate --no-save --no-compare --min-score 0.95`: 576/587 (0.9813), exit 0; mocked low-score `main()` returns 1; frontend `npx tsc --noEmit` + `npm run build` succeed with the new pages

@@ -2,12 +2,18 @@ from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from app.agents.eda_agent import run_eda
 from app.core.job_manager_file import (
+    get_job,
     get_job_data,
     create_analysis,
     get_analysis,
     save_analysis_trace,
 )
-from app.core.security import get_current_user, TokenData
+from app.core.security import (
+    TokenData,
+    current_user_key,
+    ensure_record_access,
+    get_current_user,
+)
 from app.core.config import settings
 from app.core.llm import (
     get_llm_client,
@@ -43,15 +49,18 @@ async def _analyze_traced(job_id: str, analysis_id: str):
 
 
 @router.post("")
-async def analyze_data(request: AnalyzeRequest):
+async def analyze_data(request: AnalyzeRequest, token_data: TokenData = Depends(get_current_user)):
     job_data = get_job_data(request.job_id)
     if not job_data:
         raise HTTPException(status_code=404, detail="Job not found")
+    job_record = get_job(request.job_id)
+    ensure_record_access(job_record, token_data)
 
     analysis_id = str(uuid.uuid4())
     flow = flow_trace.for_job(request.job_id, filename=(job_data or {}).get("filename"))
-    flow = flow_trace.add_metadata(flow, analysis_id=analysis_id, user_id=request.user_id)
-    create_analysis(analysis_id, request.job_id, request.user_id, trace=flow)
+    owner = current_user_key(token_data)
+    flow = flow_trace.add_metadata(flow, analysis_id=analysis_id, user_id=owner)
+    create_analysis(analysis_id, request.job_id, owner, trace=flow)
 
     started = perf_counter()
     with flow_trace.bind(flow):
@@ -112,10 +121,15 @@ async def _approve_cleaning_traced(analysis_id: str, steps: list[dict[str, Any]]
 
 
 @router.post("/{analysis_id}/approve-cleaning")
-async def approve_cleaning(analysis_id: str, request: ApproveCleaningRequest):
+async def approve_cleaning(
+    analysis_id: str,
+    request: ApproveCleaningRequest,
+    token_data: TokenData = Depends(get_current_user),
+):
     analysis = get_analysis(analysis_id)
     if not analysis:
         raise HTTPException(status_code=404, detail="Analysis not found")
+    ensure_record_access(analysis, token_data)
 
     flow = flow_trace.for_analysis(analysis_id, analysis)
     started = perf_counter()
@@ -170,11 +184,11 @@ def get_analysis_results(analysis_id: str, token_data: TokenData = Depends(get_c
     if not analysis:
         raise HTTPException(status_code=404, detail="Analysis not found")
 
-    if analysis.get("user_id") != f"auth_{token_data.user_id}":
-        raise HTTPException(status_code=403, detail="Access denied")
+    ensure_record_access(analysis, token_data)
 
     return {
         "analysis_id": analysis_id,
+        "job_id": analysis.get("job_id"),
         "eda": analysis.get("eda"),
         "charts": analysis.get("charts", []),
         "insights": analysis.get("insights"),
@@ -430,8 +444,7 @@ async def chat_with_analysis(analysis_id: str, request: ChatRequest, token_data:
     if not analysis:
         raise HTTPException(status_code=404, detail="Analysis not found")
 
-    if analysis.get("user_id") != f"auth_{token_data.user_id}":
-        raise HTTPException(status_code=403, detail="Access denied")
+    ensure_record_access(analysis, token_data)
 
     if not is_llm_configured():
         raise HTTPException(status_code=503, detail="AI service not configured")

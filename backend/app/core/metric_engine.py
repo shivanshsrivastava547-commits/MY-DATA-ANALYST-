@@ -107,6 +107,42 @@ def list_rulesets() -> list[dict[str, Any]]:
     return list(found.values())
 
 
+def validate_ruleset_data(rules: Any, name: str) -> dict[str, Any]:
+    """Validate an in-memory ruleset dict before saving it."""
+    if not isinstance(rules, dict):
+        raise ValueError(f"Ruleset {name} must be a mapping")
+    missing = [section for section in _REQUIRED_SECTIONS if section not in rules]
+    if missing:
+        raise ValueError(f"Ruleset {name} missing section(s): {', '.join(missing)}")
+    if not str(rules.get("name") or "").strip() or not str(rules.get("version") or "").strip():
+        raise ValueError("Ruleset requires non-empty name and version")
+    return rules
+
+
+def save_ruleset(name: str, rules: dict[str, Any]) -> tuple[dict[str, Any], Path]:
+    """Validate and atomically save a ruleset as YAML (or JSON if it already exists)."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name or "") or ".." in name:
+        raise ValueError("Invalid ruleset name")
+    rules = validate_ruleset_data(rules, name)
+    RULES_DIR.mkdir(parents=True, exist_ok=True)
+    existing = next(
+        (RULES_DIR / f"{name}{ext}" for ext in (".yaml", ".yml", ".json")
+         if (RULES_DIR / f"{name}{ext}").is_file()),
+        None,
+    )
+    path = existing or (RULES_DIR / f"{name}.yaml")
+    if path.suffix.lower() == ".json":
+        text = json.dumps(rules, indent=2, ensure_ascii=False) + "\n"
+    else:
+        import yaml
+        text = yaml.safe_dump(rules, sort_keys=False, allow_unicode=True)
+    temp = path.with_name(f"{path.name}.tmp")
+    temp.write_text(text, encoding="utf-8")
+    temp.replace(path)
+    loaded, saved_path = load_ruleset(name)
+    return loaded, saved_path
+
+
 def _pdate(series: pd.Series) -> pd.Series:
     return pd.to_datetime(series, format="mixed", errors="coerce")
 

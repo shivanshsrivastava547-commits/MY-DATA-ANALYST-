@@ -48,6 +48,12 @@ export default function UploadPage() {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [pendingReview, setPendingReview] = useState<PendingReview | null>(null);
   const [relationshipChoices, setRelationshipChoices] = useState<Record<string, boolean>>({});
+  const [manualRel, setManualRel] = useState({
+    from_table: '',
+    from_column: '',
+    to_table: '',
+    to_column: '',
+  });
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [dbType, setDbType] = useState('postgresql');
@@ -232,6 +238,48 @@ export default function UploadPage() {
     } finally {
       setIsUploading(false);
     }
+  };
+
+  const addManualRelationship = () => {
+    if (!pendingReview) return;
+    const { from_table, from_column, to_table, to_column } = manualRel;
+    if (!from_table || !from_column || !to_table || !to_column) {
+      toast({
+        title: 'Incomplete relationship',
+        description: 'Choose both tables and both columns for the custom link.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (from_table === to_table) {
+      toast({
+        title: 'Invalid relationship',
+        description: 'Self-referencing links are not supported.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    const nextRel: TableRelationship = {
+      from_table,
+      from_column,
+      to_table,
+      to_column,
+      confidence: 1,
+      reason: 'Added manually',
+      confirmed: true,
+    };
+    const key = relationshipKey(nextRel);
+    if (pendingReview.relationships.some((rel) => relationshipKey(rel) === key)) {
+      setRelationshipChoices((prev) => ({ ...prev, [key]: true }));
+      toast({ title: 'Relationship already exists', description: 'It has been marked as accepted.' });
+      return;
+    }
+    setPendingReview({
+      ...pendingReview,
+      relationships: [...pendingReview.relationships, nextRel],
+    });
+    setRelationshipChoices((prev) => ({ ...prev, [key]: true }));
+    setManualRel({ from_table: '', from_column: '', to_table: '', to_column: '' });
   };
 
   const handleDatabaseConnect = async () => {
@@ -430,33 +478,104 @@ export default function UploadPage() {
                       <div className="space-y-2">
                         {pendingReview.relationships.map((rel) => {
                           const key = relationshipKey(rel);
+                          const accepted = relationshipChoices[key] ?? true;
                           return (
-                            <label key={key} className="flex items-start gap-2 text-sm cursor-pointer">
-                              <Checkbox
-                                checked={relationshipChoices[key] ?? true}
-                                onCheckedChange={(checked) =>
-                                  setRelationshipChoices((prev) => ({
-                                    ...prev,
-                                    [key]: checked === true,
-                                  }))
+                            <div key={key} className="flex items-start justify-between gap-2 rounded-md border border-border/50 p-2 text-sm">
+                              <label className="flex flex-1 cursor-pointer items-start gap-2">
+                                <Checkbox
+                                  checked={accepted}
+                                  onCheckedChange={(checked) =>
+                                    setRelationshipChoices((prev) => ({
+                                      ...prev,
+                                      [key]: checked === true,
+                                    }))
+                                  }
+                                />
+                                <span>
+                                  <span className="font-mono">
+                                    {rel.from_table}.{rel.from_column}
+                                  </span>
+                                  {' -> '}
+                                  <span className="font-mono">
+                                    {rel.to_table}.{rel.to_column}
+                                  </span>
+                                  <span className="text-muted-foreground">
+                                    {' '}({rel.reason === 'Added manually' ? 'manual' : `${Math.round(rel.confidence * 100)}% match`})
+                                  </span>
+                                </span>
+                              </label>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={accepted ? 'outline' : 'destructive'}
+                                onClick={() =>
+                                  setRelationshipChoices((prev) => ({ ...prev, [key]: !accepted }))
                                 }
-                              />
-                              <span>
-                                <span className="font-mono">
-                                  {rel.from_table}.{rel.from_column}
-                                </span>
-                                {' → '}
-                                <span className="font-mono">
-                                  {rel.to_table}.{rel.to_column}
-                                </span>
-                                <span className="text-muted-foreground">
-                                  {' '}
-                                  ({Math.round(rel.confidence * 100)}% match)
-                                </span>
-                              </span>
-                            </label>
+                              >
+                                {accepted ? 'Reject' : 'Accept'}
+                              </Button>
+                            </div>
                           );
                         })}
+                      </div>
+
+                      <div className="rounded-lg border border-dashed p-3 space-y-2">
+                        <p className="text-sm font-medium">Add custom relationship</p>
+                        <div className="grid grid-cols-2 gap-2">
+                          <Select
+                            value={manualRel.from_table}
+                            onValueChange={(value) => setManualRel((prev) => ({
+                              ...prev, from_table: value, from_column: '',
+                            }))}
+                          >
+                            <SelectTrigger><SelectValue placeholder="From table" /></SelectTrigger>
+                            <SelectContent>
+                              {pendingReview.tables.map((table) => (
+                                <SelectItem key={table.name} value={table.name}>{table.name}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Select
+                            value={manualRel.from_column}
+                            onValueChange={(value) => setManualRel((prev) => ({ ...prev, from_column: value }))}
+                            disabled={!manualRel.from_table}
+                          >
+                            <SelectTrigger><SelectValue placeholder="From column" /></SelectTrigger>
+                            <SelectContent>
+                              {(pendingReview.tables.find((table) => table.name === manualRel.from_table)?.columns || []).map((column) => (
+                                <SelectItem key={column} value={column}>{column}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Select
+                            value={manualRel.to_table}
+                            onValueChange={(value) => setManualRel((prev) => ({
+                              ...prev, to_table: value, to_column: '',
+                            }))}
+                          >
+                            <SelectTrigger><SelectValue placeholder="To table" /></SelectTrigger>
+                            <SelectContent>
+                              {pendingReview.tables.map((table) => (
+                                <SelectItem key={table.name} value={table.name}>{table.name}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Select
+                            value={manualRel.to_column}
+                            onValueChange={(value) => setManualRel((prev) => ({ ...prev, to_column: value }))}
+                            disabled={!manualRel.to_table}
+                          >
+                            <SelectTrigger><SelectValue placeholder="To column" /></SelectTrigger>
+                            <SelectContent>
+                              {(pendingReview.tables.find((table) => table.name === manualRel.to_table)?.columns || []).map((column) => (
+                                <SelectItem key={column} value={column}>{column}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <Button type="button" variant="outline" size="sm" onClick={addManualRelationship}>
+                          Add relationship
+                        </Button>
                       </div>
                       <Button
                         className="w-full gradient-primary"

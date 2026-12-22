@@ -14,6 +14,7 @@ import argparse
 import json
 import re
 import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -238,6 +239,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Grade an existing structured-output JSON instead of running the pipeline")
     parser.add_argument("--report-dir", default=None,
                         help="Also write the analyst report (.md/.pdf/.json + SVG charts) to this directory")
+    parser.add_argument("--min-score", type=float, default=None,
+                        help="Exit non-zero when the overall score is below this threshold (for nightly CI)")
     parser.add_argument("--compare", default=None, help="Baseline run id or result JSON path")
     parser.add_argument("--no-compare", action="store_true", help="Do not auto-compare with the latest run")
     parser.add_argument("--no-save", action="store_true", help="Do not write the result JSON")
@@ -269,11 +272,18 @@ def main(argv: list[str] | None = None) -> int:
         langsmith_dataset=args.langsmith_dataset,
         experiment_prefix=args.experiment_prefix,
     )
+    overall = result["summary"]["overall"]
+    threshold_failed = args.min_score is not None and overall["score"] < args.min_score
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+        if threshold_failed:
+            print(
+                f"threshold failed: score {overall['score']:.4f} < {args.min_score:.4f}",
+                file=sys.stderr,
+            )
+            return 1
         return 0
 
-    overall = result["summary"]["overall"]
     print(f"run_id: {result['run_id']}")
     print(f"score: {overall['score']:.4f} ({overall['passed']}/{overall['total']} passed)")
     for section, stats in result["summary"]["by_section"].items():
@@ -292,4 +302,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"langsmith: {result['langsmith'].get('status')}")
     if result.get("result_path"):
         print(f"stored: {result['result_path']}")
+    if threshold_failed:
+        print(f"threshold failed: score {overall['score']:.4f} < {args.min_score:.4f}")
+        return 1
     return 0

@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import unittest
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 # Keep tests offline: disable LangSmith before app modules configure tracing.
@@ -30,6 +31,7 @@ from app.core.multi_table import (
     logical_table_name,
     unique_table_names,
 )
+from app.core.security import TokenData, get_current_user
 from app.routers import status as status_router
 from app.routers import upload as upload_router
 
@@ -232,6 +234,9 @@ class MultiUploadApiTests(unittest.TestCase):
         self.app = FastAPI()
         self.app.include_router(upload_router.router, prefix="/upload")
         self.app.include_router(status_router.router, prefix="/status")
+        self.app.dependency_overrides[get_current_user] = lambda: TokenData(
+            user_id="u1", email="u1@x.com", exp=datetime(2030, 1, 1)
+        )
         self.client = _SyncAsgiClient(self.app)
 
     def tearDown(self):

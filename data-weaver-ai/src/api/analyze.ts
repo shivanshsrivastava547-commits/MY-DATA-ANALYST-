@@ -88,6 +88,7 @@ export async function getAnalysisResults(analysisId: string) {
   const res = await backend.get(`/analyze/${analysisId}`);
   return res.data as {
     analysis_id: string;
+    job_id?: string;
     eda?: unknown;
     charts?: unknown;
     insights?: unknown;

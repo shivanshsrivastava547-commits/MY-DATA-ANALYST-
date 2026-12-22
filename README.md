@@ -155,3 +155,10 @@ Frontend URL: http://localhost:5173
 ## License
 
 MIT
+
+
+## Testing & CI
+
+- Deterministic pytest suite (canonical rules, DQ, metrics, forecast, anomalies, report, storage, pipeline, auth, evals): run pytest from the repository root.
+- Headless benchmark eval with score gate: python -m evals --tag nightly --min-score 0.95 --report-dir evals/reports.
+- GitHub Actions: .github/workflows/ci.yml runs pytest + frontend typecheck/build on push/PR; .github/workflows/nightly-eval.yml runs the end-to-end Harbor & Hearth eval nightly and uploads results/report artifacts.

@@ -1,9 +1,10 @@
 # app/routers/insights.py
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from time import perf_counter
 from app.agents.insight_agent import generate_insights
 from app.core.job_manager_file import get_analysis, save_analysis_trace
+from app.core.security import TokenData, ensure_record_access, get_current_user
 from app.core import flow as flow_trace
 from app.core.llm import get_llm_model, get_llm_provider, is_llm_configured
 from app.core.tracing import add_trace_metadata, add_trace_tags, elapsed_ms, traced
@@ -98,10 +99,11 @@ def _finalize_flow(analysis_id: str, flow: dict | None, *, error: str | None = N
 
 
 @router.post("")
-def create_insights(request: InsightRequest):
+def create_insights(request: InsightRequest, token_data: TokenData = Depends(get_current_user)):
     analysis = get_analysis(request.analysis_id)
     if not analysis:
         raise HTTPException(status_code=404, detail="Analysis not found")
+    ensure_record_access(analysis, token_data)
 
     flow = flow_trace.for_analysis(request.analysis_id, analysis)
     started = perf_counter()
@@ -122,10 +124,11 @@ def create_insights(request: InsightRequest):
 
 
 @router.get("/{analysis_id}")
-def get_insights(analysis_id: str):
+def get_insights(analysis_id: str, token_data: TokenData = Depends(get_current_user)):
     analysis = get_analysis(analysis_id)
     if not analysis:
         raise HTTPException(status_code=404, detail="Analysis not found")
+    ensure_record_access(analysis, token_data)
 
     insights = analysis.get("insights")
     if insights:

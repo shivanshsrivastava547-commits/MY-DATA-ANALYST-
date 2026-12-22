@@ -40,6 +40,15 @@ export function Navbar() {
               <Link to="/upload">
                 <Button variant="ghost">Upload</Button>
               </Link>
+              <Link to="/reports">
+                <Button variant="ghost">Reports</Button>
+              </Link>
+              <Link to="/rules">
+                <Button variant="ghost">Rules</Button>
+              </Link>
+              <Link to="/evals">
+                <Button variant="ghost">Evals</Button>
+              </Link>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" className="relative h-9 w-9 rounded-full">

@@ -62,6 +62,12 @@ class Settings(BaseSettings):
     # File Configuration
     MAX_UPLOAD_SIZE_MB: int = 50
     JOBS_DATA_DIR: str = "./jobs_data"
+    # Persisted table storage: duckdb (local catalog.duckdb), postgres (SQL via
+    # JOBS_STORAGE_SQL_URL / DATABASE_URL) or json (legacy fallback)
+    JOBS_STORAGE_BACKEND: str = "duckdb"
+    JOBS_STORAGE_SQL_URL: str = ""
+    # Jobs older than this many days are removed by storage cleanup (0 disables)
+    JOBS_RETENTION_DAYS: int = 30
     REDIS_URL: str = "redis://localhost:6379"
     UPLOAD_DIR: str = "./uploads"
 

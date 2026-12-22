@@ -1,6 +1,7 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from app.core.job_manager_file import get_analysis
+from app.core.security import TokenData, ensure_record_access, get_current_user
 from app.core import flow as flow_trace
 from app.core.tracing import add_trace_metadata, add_trace_tags, traced
 
@@ -51,10 +52,11 @@ def _build_dashboard_traced(analysis_id: str, analysis: dict):
 
 
 @router.post("")
-def build_dashboard(request: DashboardRequest):
+def build_dashboard(request: DashboardRequest, token_data: TokenData = Depends(get_current_user)):
     analysis = get_analysis(request.analysis_id)
     if not analysis:
         raise HTTPException(status_code=404, detail="Analysis not found")
+    ensure_record_access(analysis, token_data)
 
     flow = flow_trace.for_analysis(request.analysis_id, analysis)
     with flow_trace.bind(flow):
@@ -62,10 +64,11 @@ def build_dashboard(request: DashboardRequest):
 
 
 @router.get("/{analysis_id}")
-def get_dashboard(analysis_id: str):
+def get_dashboard(analysis_id: str, token_data: TokenData = Depends(get_current_user)):
     analysis = get_analysis(analysis_id)
     if not analysis:
         raise HTTPException(status_code=404, detail="Analysis not found")
+    ensure_record_access(analysis, token_data)
 
     return {
         "analysis_id": analysis_id,

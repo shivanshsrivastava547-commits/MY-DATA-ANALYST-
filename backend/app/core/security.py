@@ -93,3 +93,31 @@ def get_current_user(authorization: str = Header(None)) -> TokenData:
         )
     
     return token_data
+
+
+def current_user_key(token_data: TokenData) -> str:
+    """Canonical owner id stored on jobs/analyses (matches frontend getUserId)."""
+    return f"auth_{token_data.user_id}"
+
+
+def ensure_record_access(record: dict | None, token_data: TokenData) -> None:
+    """Enforce ownership of a job/analysis record for the authenticated user.
+
+    Legacy records created before ownership existed (no ``user_id``) remain
+    accessible to authenticated users; every record created through the API
+    stores an owner and is rejected for other users with HTTP 403.
+    """
+    if not isinstance(record, dict):
+        return
+    owner = record.get("user_id")
+    if not owner:
+        return
+    email = str(getattr(token_data, "email", "") or "").strip().lower()
+    allowed = {current_user_key(token_data), str(token_data.user_id)}
+    if email:
+        allowed.add(f"email_{email}")
+    if owner not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied",
+        )

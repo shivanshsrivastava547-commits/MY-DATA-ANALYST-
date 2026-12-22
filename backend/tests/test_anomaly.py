@@ -10,6 +10,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 os.environ["LANGSMITH_TRACING"] = "false"
@@ -32,6 +33,7 @@ from app.core.anomaly import (
 from app.core.metric_engine import compute_metrics, unwrap_metrics
 from app.core.multi_table import build_job_data
 from app.core.report_builder import build_report, render_markdown
+from app.core.security import TokenData, get_current_user
 from app.routers import anomalies as anomalies_router
 
 try:
@@ -178,6 +180,9 @@ class AnomalyApiTests(unittest.TestCase):
         jm.JOBS_DIR = Path(self._tmp)
         self.app = FastAPI()
         self.app.include_router(anomalies_router.router, prefix="/anomalies")
+        self.app.dependency_overrides[get_current_user] = lambda: TokenData(
+            user_id="u1", email="u1@x.com", exp=datetime(2030, 1, 1)
+        )
         self.client = _SyncAsgiClient(self.app)
         self.job_id = "anomaly-job"
         tables = _synthetic_tables()

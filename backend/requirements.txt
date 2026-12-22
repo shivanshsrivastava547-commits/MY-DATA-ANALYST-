@@ -44,6 +44,13 @@ pymupdf==1.23.8
 python-docx==1.1.0
 python-pptx==0.6.23
 
+# Storage (persisted tables in DuckDB/Postgres, Parquet written natively by DuckDB)
+duckdb==2.0.1
+
+# Testing
+pytest==9.2.0
+pytest-asyncio==1.5.0
+
 # ML / Embeddings
 sentence-transformers==2.7.0
 

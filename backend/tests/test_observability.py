@@ -10,6 +10,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -28,6 +29,7 @@ from app.core.llm_reliability import (
     reset_llm_reliability_state,
 )
 from app.core.multi_table import build_job_data
+from app.core.security import TokenData, get_current_user
 from app.routers import observability as observability_router
 
 try:
@@ -206,6 +208,9 @@ class ObservabilityTests(unittest.TestCase):
         pipeline_core.run_pipeline(self.job_id, model_version="dash-model")
         app = FastAPI()
         app.include_router(observability_router.router, prefix="/observability")
+        app.dependency_overrides[get_current_user] = lambda: TokenData(
+            user_id="u1", email="u1@x.com", exp=datetime(2030, 1, 1)
+        )
         client = _SyncAsgiClient(app)
         try:
             summary_response = client.get("/observability/summary")

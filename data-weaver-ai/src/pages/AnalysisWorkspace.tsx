@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useLocation, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { 
   BarChart3, 
   Brain, 
   Download, 
+  FileText,
   Lightbulb, 
   Loader2,
   Table2,
@@ -27,6 +28,7 @@ import { getAnalysisResults, approveCleaning, chatWithAnalysis, CleaningStep, Ch
 import { MessageCircle, Send } from 'lucide-react';
 import { getDataPreview } from '@/api/preview';
 import { exportPythonCode } from '@/api/export';
+import { DqFindingsPanel } from '@/components/dq/DqFindingsPanel';
 
 
 import Plot from 'react-plotly.js';
@@ -162,6 +164,7 @@ export default function AnalysisWorkspace() {
   const { id } = useParams<{ id: string }>();
   const location = useLocation();
   const locationState = location.state as { sourceName?: string; jobId?: string } | undefined;
+  const [jobId, setJobId] = useState<string | undefined>(locationState?.jobId);
   const [analysis, setAnalysis] = useState<AnalysisMeta | null>(null);
   const [edaResults, setEdaResults] = useState<EDAResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -315,6 +318,9 @@ export default function AnalysisWorkspace() {
 
   const fetchResults = async () => {
     const result = await getAnalysisResults(id!);
+    if (result?.job_id) {
+      setJobId(result.job_id);
+    }
     if (result?.eda) {
       const parsed = parseEDAResult(result.eda);
       if (parsed) {
@@ -564,6 +570,14 @@ export default function AnalysisWorkspace() {
             </p>
           </div>
           <div className="flex gap-2">
+            {jobId && (
+              <Button variant="outline" asChild>
+                <Link to={`/reports?job=${jobId}`}>
+                  <FileText className="mr-2 h-4 w-4" />
+                  Report Preview
+                </Link>
+              </Button>
+            )}
             <Button variant="outline" onClick={() => handleExportCode()}>
               <Download className="mr-2 h-4 w-4" />
               Export Python
@@ -734,6 +748,7 @@ export default function AnalysisWorkspace() {
             <TabsTrigger value="charts">Visualizations</TabsTrigger>
             <TabsTrigger value="insights">AI Insights</TabsTrigger>
             <TabsTrigger value="data">Data Preview</TabsTrigger>
+            <TabsTrigger value="dq">Data Quality</TabsTrigger>
             <TabsTrigger value="chat">
               <MessageCircle className="mr-1 h-4 w-4" />
               Chat
@@ -1252,6 +1267,10 @@ export default function AnalysisWorkspace() {
                 )}
               </CardContent>
             </Card>
+          </TabsContent>
+
+          <TabsContent value="dq">
+            <DqFindingsPanel jobId={jobId} />
           </TabsContent>
 
           <TabsContent value="chat">

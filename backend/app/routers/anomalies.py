@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core import metric_engine
 from app.core.job_manager_file import get_job, save_job_metrics
+from app.core.security import TokenData, ensure_record_access, get_current_user
 
 router = APIRouter()
 
 
-def _require_job(job_id: str) -> dict:
+def _require_job(job_id: str, token_data: TokenData) -> dict:
     job = get_job(job_id)
     if not job or not isinstance(job.get("data"), dict):
         raise HTTPException(status_code=404, detail="Job not found")
+    ensure_record_access(job, token_data)
     return job
 
 
@@ -28,9 +30,10 @@ def _is_cached(report: dict, ruleset: str) -> bool:
 def get_job_anomalies(
     job_id: str,
     ruleset: str = Query(default=metric_engine.DEFAULT_RULESET),
+    token_data: TokenData = Depends(get_current_user),
 ):
     """Return anomaly detector findings alongside the rules-based anomaly metrics."""
-    job = _require_job(job_id)
+    job = _require_job(job_id, token_data)
     cached_report = job.get("metrics")
     was_cached = isinstance(cached_report, dict) and _is_cached(cached_report, ruleset)
     if not was_cached:

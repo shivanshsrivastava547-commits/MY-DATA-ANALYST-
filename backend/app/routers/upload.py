@@ -1,4 +1,4 @@
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
 from pydantic import BaseModel
 from pathlib import PurePosixPath
 from time import perf_counter
@@ -11,6 +11,12 @@ from app.core.job_manager_file import (
 )
 from app.core.multi_table import build_schema, expand_uploads
 from app.core.config import settings
+from app.core.security import (
+    TokenData,
+    current_user_key,
+    ensure_record_access,
+    get_current_user,
+)
 from app.core import flow as flow_trace
 from app.core.tracing import add_trace_metadata, add_trace_tags, elapsed_ms, traced
 import uuid
@@ -59,7 +65,7 @@ async def _upload_files_and_process(job_id: str, items: list[tuple[str, bytes]])
 
 
 @router.post("")
-async def upload_file(file: UploadFile = File(...)):
+async def upload_file(file: UploadFile = File(...), token_data: TokenData = Depends(get_current_user)):
     if not file.filename.endswith((".csv", ".xlsx", ".xls")):
         raise HTTPException(status_code=400, detail="Only CSV and Excel files supported")
 
@@ -70,13 +76,16 @@ async def upload_file(file: UploadFile = File(...)):
     if len(content) > max_bytes:
         raise HTTPException(status_code=413, detail=f"File too large. Maximum size is {settings.MAX_UPLOAD_SIZE_MB} MB")
 
-    create_job(job_id)
+    owner = current_user_key(token_data)
+    create_job(job_id, user_id=owner)
 
     # Start the root run for this analysis flow. Every later request
     # (analyze, approve-cleaning, charts, insights, chat) attaches to it.
     # The root stays open until the flow is finalised (insights ready or a
     # fatal error), because LangSmith allows only one update per run.
     flow = flow_trace.start_job_flow(job_id, filename=file.filename, size_bytes=len(content))
+    if flow:
+        flow = flow_trace.add_metadata(flow, user_id=owner)
     started = perf_counter()
     try:
         with flow_trace.bind(flow):
@@ -104,7 +113,7 @@ async def upload_file(file: UploadFile = File(...)):
 
 
 @router.post("/multi")
-async def upload_multiple_files(files: list[UploadFile] = File(...)):
+async def upload_multiple_files(files: list[UploadFile] = File(...), token_data: TokenData = Depends(get_current_user)):
     """Upload several tables at once, including folder selections and .zip archives."""
     if not files:
         raise HTTPException(status_code=400, detail="No files provided")
@@ -129,11 +138,14 @@ async def upload_multiple_files(files: list[UploadFile] = File(...)):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     job_id = str(uuid.uuid4())
-    create_job(job_id)
+    owner = current_user_key(token_data)
+    create_job(job_id, user_id=owner)
 
     total_bytes = sum(len(content) for _, content in items)
     filename_label = items[0][0] if len(items) == 1 else f"{items[0][0]} +{len(items) - 1} more"
     flow = flow_trace.start_job_flow(job_id, filename=filename_label, size_bytes=total_bytes)
+    if flow:
+        flow = flow_trace.add_metadata(flow, user_id=owner)
     started = perf_counter()
     try:
         with flow_trace.bind(flow):
@@ -167,20 +179,26 @@ async def upload_multiple_files(files: list[UploadFile] = File(...)):
 
 
 @router.get("/jobs/{job_id}/schema")
-def get_job_schema(job_id: str):
+def get_job_schema(job_id: str, token_data: TokenData = Depends(get_current_user)):
     """Return the table registry and inferred relationships for a job."""
     job = get_job(job_id)
     if not job or not isinstance(job.get("data"), dict):
         raise HTTPException(status_code=404, detail="Job not found")
+    ensure_record_access(job, token_data)
     return {"job_id": job_id, **build_schema(job["data"])}
 
 
 @router.put("/jobs/{job_id}/relationships")
-def update_job_relationships(job_id: str, request: RelationshipsUpdateRequest):
+def update_job_relationships(
+    job_id: str,
+    request: RelationshipsUpdateRequest,
+    token_data: TokenData = Depends(get_current_user),
+):
     """Confirm or reject inferred relationships, or add user-defined ones."""
     job = get_job(job_id)
     if not job or not isinstance(job.get("data"), dict):
         raise HTTPException(status_code=404, detail="Job not found")
+    ensure_record_access(job, token_data)
 
     schema = build_schema(job["data"])
     table_columns = {table["name"]: set(table["columns"]) for table in schema["tables"]}

@@ -7,10 +7,12 @@ from pathlib import Path
 from time import perf_counter
 from typing import Optional, Dict, Any
 
+from app.core.config import settings
+from app.core import storage as table_storage
 from app.core.tracing import add_trace_metric, elapsed_ms
 
 
-JOBS_DIR = Path("./jobs_data")
+JOBS_DIR = Path(getattr(settings, "JOBS_DATA_DIR", "./jobs_data"))
 JOBS_DIR.mkdir(exist_ok=True)
 
 # Job/analysis files are written from agent threads while API requests read
@@ -45,8 +47,8 @@ def _record_save(started: float, payload_bytes: int, retries: int = 0, fallback:
         add_trace_metric("job_io_direct_writes", 1)
 
 
-def _load_job(job_id: str) -> Optional[Dict[str, Any]]:
-    """Load job data from JSON file"""
+def _load_job(job_id: str, hydrate: bool = True) -> Optional[Dict[str, Any]]:
+    """Load job data from JSON file, hydrating persisted tables when requested."""
     file_path = _get_job_file(job_id)
     if not file_path.exists():
         return None
@@ -59,6 +61,8 @@ def _load_job(job_id: str) -> Optional[Dict[str, Any]]:
             with open(file_path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
             _record_load(started, retries)
+            if hydrate:
+                data = table_storage.hydrate_job_payload(job_id, data, base_dir=JOBS_DIR)
             return data
         except FileNotFoundError:
             return None
@@ -152,19 +156,21 @@ def _save_job(job_id: str, data: Dict[str, Any]):
                 pass
 
 
-def create_job(job_id: str):
-    """Create a new job entry"""
+def create_job(job_id: str, user_id: str | None = None):
+    """Create a new job entry (optionally owned by an authenticated user)."""
     data = {
         "status": "pending",
         "progress": 0,
     }
+    if user_id:
+        data["user_id"] = user_id
     _save_job(job_id, data)
 
 
 def update_job_status(job_id: str, status: str, progress: int):
     """Update job status and progress"""
     with _JOBS_LOCK:
-        data = _load_job(job_id) or {}
+        data = _load_job(job_id, hydrate=False) or {}
         data.update({
             "status": status,
             "progress": progress,
@@ -200,13 +206,13 @@ def _carry_table_registry(previous: Dict[str, Any], incoming: Dict[str, Any]) ->
 
 
 def save_job_data(job_id: str, data: dict, dq: Optional[Dict[str, Any]] = None):
-    """Save processed data for a job (and an optional deterministic DQ report)."""
+    """Save processed data for a job; tabular data goes to DuckDB/Postgres storage."""
     with _JOBS_LOCK:
-        job = _load_job(job_id) or {}
+        job = _load_job(job_id, hydrate=False) or {}
         previous = job.get("data")
         if isinstance(previous, dict):
             data = _carry_table_registry(previous, data)
-        job["data"] = data
+        job["data"] = table_storage.persist_job_payload(job_id, data, base_dir=JOBS_DIR)
         if dq is not None:
             job["dq"] = dq
         job["status"] = "completed"
@@ -221,14 +227,19 @@ def get_job_data(job_id: str) -> Optional[Dict[str, Any]]:
 
 
 def get_job(job_id: str) -> Optional[Dict[str, Any]]:
-    """Get the full job record (status, data, trace reference, ...)."""
+    """Get the full job record (status, hydrated data, DQ, metrics, trace, ...)."""
     return _load_job(job_id)
+
+
+def get_job_meta(job_id: str) -> Optional[Dict[str, Any]]:
+    """Get job metadata without hydrating persisted tables (fast status/ACL checks)."""
+    return _load_job(job_id, hydrate=False)
 
 
 def save_job_trace(job_id: str, trace_info: Dict[str, Any]):
     """Store the LangSmith flow-root reference on a job."""
     with _JOBS_LOCK:
-        job = _load_job(job_id) or {}
+        job = _load_job(job_id, hydrate=False) or {}
         job["trace"] = trace_info
         _save_job(job_id, job)
 
@@ -236,7 +247,7 @@ def save_job_trace(job_id: str, trace_info: Dict[str, Any]):
 def save_job_relationships(job_id: str, relationships: list) -> bool:
     """Persist confirmed table relationships on a job's data payload."""
     with _JOBS_LOCK:
-        job = _load_job(job_id) or {}
+        job = _load_job(job_id, hydrate=False) or {}
         data = job.get("data")
         if not isinstance(data, dict):
             return False
@@ -248,7 +259,7 @@ def save_job_relationships(job_id: str, relationships: list) -> bool:
 def save_job_dq(job_id: str, report: dict) -> bool:
     """Persist a deterministic DQ report on the job record."""
     with _JOBS_LOCK:
-        job = _load_job(job_id) or {}
+        job = _load_job(job_id, hydrate=False) or {}
         job["dq"] = report
         _save_job(job_id, job)
         return True
@@ -257,8 +268,17 @@ def save_job_dq(job_id: str, report: dict) -> bool:
 def save_job_dq_explanation(job_id: str, explanation: dict) -> bool:
     """Persist the LLM explanation of a job's DQ report."""
     with _JOBS_LOCK:
-        job = _load_job(job_id) or {}
+        job = _load_job(job_id, hydrate=False) or {}
         job["dq_explanation"] = explanation
+        _save_job(job_id, job)
+        return True
+
+
+def save_job_dq_decisions(job_id: str, decisions: dict) -> bool:
+    """Persist analyst accept/reject decisions for DQ findings (separate from report)."""
+    with _JOBS_LOCK:
+        job = _load_job(job_id, hydrate=False) or {}
+        job["dq_decisions"] = decisions
         _save_job(job_id, job)
         return True
 
@@ -266,7 +286,7 @@ def save_job_dq_explanation(job_id: str, explanation: dict) -> bool:
 def save_job_metrics(job_id: str, report: dict) -> bool:
     """Persist a deterministic metric report on the job record."""
     with _JOBS_LOCK:
-        job = _load_job(job_id) or {}
+        job = _load_job(job_id, hydrate=False) or {}
         job["metrics"] = report
         _save_job(job_id, job)
         return True
@@ -275,7 +295,7 @@ def save_job_metrics(job_id: str, report: dict) -> bool:
 def save_job_report(job_id: str, report_meta: dict) -> bool:
     """Persist report artifact metadata produced by the pipeline."""
     with _JOBS_LOCK:
-        job = _load_job(job_id) or {}
+        job = _load_job(job_id, hydrate=False) or {}
         job["report"] = report_meta
         _save_job(job_id, job)
         return True
@@ -284,7 +304,7 @@ def save_job_report(job_id: str, report_meta: dict) -> bool:
 def save_analysis_trace(analysis_id: str, trace_info: Dict[str, Any]):
     """Store the LangSmith flow-root reference on an analysis."""
     with _JOBS_LOCK:
-        analysis = _load_job(f"analysis_{analysis_id}") or {}
+        analysis = _load_job(f"analysis_{analysis_id}", hydrate=False) or {}
         analysis["trace"] = trace_info
         _save_job(f"analysis_{analysis_id}", analysis)
 
@@ -313,7 +333,7 @@ def create_analysis(
 def save_analysis(analysis_id: str, eda_result: dict):
     """Save EDA analysis results"""
     with _JOBS_LOCK:
-        analysis = _load_job(f"analysis_{analysis_id}") or {}
+        analysis = _load_job(f"analysis_{analysis_id}", hydrate=False) or {}
         analysis["eda"] = eda_result
         analysis["status"] = "completed"
         analysis["progress"] = 100
@@ -323,7 +343,7 @@ def save_analysis(analysis_id: str, eda_result: dict):
 def update_analysis_status(analysis_id: str, status: str, progress: int, message: str = None):
     """Update analysis status"""
     with _JOBS_LOCK:
-        analysis = _load_job(f"analysis_{analysis_id}") or {}
+        analysis = _load_job(f"analysis_{analysis_id}", hydrate=False) or {}
         update = {"status": status, "progress": progress}
         if message is not None:
             update["message"] = message
@@ -334,7 +354,7 @@ def update_analysis_status(analysis_id: str, status: str, progress: int, message
 def save_charts(analysis_id: str, charts: list):
     """Save generated charts"""
     with _JOBS_LOCK:
-        analysis = _load_job(f"analysis_{analysis_id}") or {}
+        analysis = _load_job(f"analysis_{analysis_id}", hydrate=False) or {}
         analysis["charts"] = charts
         _save_job(f"analysis_{analysis_id}", analysis)
 
@@ -342,7 +362,7 @@ def save_charts(analysis_id: str, charts: list):
 def save_insights(analysis_id: str, insights: dict):
     """Save AI-generated insights"""
     with _JOBS_LOCK:
-        analysis = _load_job(f"analysis_{analysis_id}") or {}
+        analysis = _load_job(f"analysis_{analysis_id}", hydrate=False) or {}
 
         if isinstance(insights, dict):
             analysis["insights"] = insights.get("insights", "")
@@ -359,7 +379,7 @@ def get_analysis(analysis_id: str) -> Optional[Dict[str, Any]]:
 def get_status(entity_id: str, entity_type: str = "job") -> Dict[str, Any]:
     """Get status of a job or analysis"""
     prefix = "analysis_" if entity_type == "analysis" else ""
-    data = _load_job(f"{prefix}{entity_id}")
+    data = _load_job(f"{prefix}{entity_id}", hydrate=False)
 
     if not data:
         return {

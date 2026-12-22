@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
 from app.celery_app import celery_app
 from app.core import metric_engine
 from app.core import pipeline as pipeline_core
 from app.core.job_manager_file import get_job
+from app.core.security import TokenData, ensure_record_access, get_current_user
 
 router = APIRouter()
 
@@ -20,17 +21,22 @@ class PipelineRunRequest(BaseModel):
     force: bool = False
 
 
-def _require_job(job_id: str) -> dict:
+def _require_job(job_id: str, token_data: TokenData) -> dict:
     job = get_job(job_id)
     if not job or not isinstance(job.get("data"), dict):
         raise HTTPException(status_code=404, detail="Job not found")
+    ensure_record_access(job, token_data)
     return job
 
 
 @router.post("/jobs/{job_id}/run")
-def run_job_pipeline(job_id: str, request: PipelineRunRequest | None = None):
+def run_job_pipeline(
+    job_id: str,
+    request: PipelineRunRequest | None = None,
+    token_data: TokenData = Depends(get_current_user),
+):
     """Dispatch the job pipeline through Celery (eager mode returns full state)."""
-    _require_job(job_id)
+    _require_job(job_id, token_data)
     req = request or PipelineRunRequest()
     try:
         metric_engine.load_ruleset(req.ruleset)
@@ -55,17 +61,19 @@ def run_job_pipeline(job_id: str, request: PipelineRunRequest | None = None):
 
 
 @router.post("/jobs/{job_id}/resume")
-def resume_job_pipeline(job_id: str, request: PipelineRunRequest | None = None):
+def resume_job_pipeline(
+    job_id: str,
+    request: PipelineRunRequest | None = None,
+    token_data: TokenData = Depends(get_current_user),
+):
     """Alias of /run; completed stages are skipped via their cache keys."""
-    return run_job_pipeline(job_id, request)
+    return run_job_pipeline(job_id, request, token_data)
 
 
 @router.get("/jobs/{job_id}")
-def get_job_pipeline(job_id: str):
+def get_job_pipeline(job_id: str, token_data: TokenData = Depends(get_current_user)):
     """Return persisted pipeline stage status/outputs for a job."""
-    job = get_job(job_id)
-    if not job or not isinstance(job.get("data"), dict):
-        raise HTTPException(status_code=404, detail="Job not found")
+    _require_job(job_id, token_data)
     state = pipeline_core.get_pipeline_status(job_id)
     if state is None:
         return {
