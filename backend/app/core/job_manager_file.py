@@ -199,14 +199,16 @@ def _carry_table_registry(previous: Dict[str, Any], incoming: Dict[str, Any]) ->
     return merged
 
 
-def save_job_data(job_id: str, data: dict):
-    """Save processed data for a job"""
+def save_job_data(job_id: str, data: dict, dq: Optional[Dict[str, Any]] = None):
+    """Save processed data for a job (and an optional deterministic DQ report)."""
     with _JOBS_LOCK:
         job = _load_job(job_id) or {}
         previous = job.get("data")
         if isinstance(previous, dict):
             data = _carry_table_registry(previous, data)
         job["data"] = data
+        if dq is not None:
+            job["dq"] = dq
         job["status"] = "completed"
         job["progress"] = 100
         _save_job(job_id, job)
@@ -239,6 +241,24 @@ def save_job_relationships(job_id: str, relationships: list) -> bool:
         if not isinstance(data, dict):
             return False
         job["data"] = {**data, "relationships": relationships}
+        _save_job(job_id, job)
+        return True
+
+
+def save_job_dq(job_id: str, report: dict) -> bool:
+    """Persist a deterministic DQ report on the job record."""
+    with _JOBS_LOCK:
+        job = _load_job(job_id) or {}
+        job["dq"] = report
+        _save_job(job_id, job)
+        return True
+
+
+def save_job_dq_explanation(job_id: str, explanation: dict) -> bool:
+    """Persist the LLM explanation of a job's DQ report."""
+    with _JOBS_LOCK:
+        job = _load_job(job_id) or {}
+        job["dq_explanation"] = explanation
         _save_job(job_id, job)
         return True
 

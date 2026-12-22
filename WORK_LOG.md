@@ -1341,3 +1341,27 @@
 - `backend/.venv/Scripts/python.exe -m unittest discover -s tests -v`: 13 tests OK (synthetic inference, orphans/reverse-edge ambiguity, zip limits, API upload/zip/duplicate names/invalid files/confirmation, legacy endpoint, progress-save preservation, benchmark 7-CSV relationships)
 - Benchmark e2e via ASGI client: 7 CSVs uploaded in 3.29s -> 7 tables, primary `order_items`, expected 5 relationships (order_items -> orders/products, orders/support_tickets -> customers, support_tickets -> orders), job JSON 21.06 MB, status load 238 ms; zipped 7-CSV bundle in 2.85s
 - Frontend: `tsc --noEmit -p tsconfig.app.json` exit 0 and `npm run build` succeeded; single-file upload response/payload unchanged
+
+---
+
+## Change 52 — Deterministic DQ engine, cached report and LLM explanation endpoint
+
+**Why:**
+1. Data-quality counts must be exact and reproducible (benchmark grading allows only ±5% on counts), while an LLM each run can drift or hallucinate numbers
+2. Orphan-key checks need the confirmed table relationships from Change 51, so the profiler has to run against all tables in the registry
+3. Existing single-file flows and job payloads must stay unchanged, so the report lives outside `job["data"]` and the LLM only explains stored findings
+
+**What:**
+1. `backend/app/core/dq_engine.py`: deterministic per-table profiler (exact duplicate rows, duplicate keys on near-unique key columns, missing values, dates invalid/mixed-format, non-positive/missing quantities and prices, negative amounts, percent range, age sentinels, label case/whitespace variants, constant columns, boolean false flags, orphan foreign keys) plus `load_job_tables` and `build_dq_report`
+2. `backend/app/agents/file_processor.py` + `backend/app/core/job_manager_file.py`: DQ runs right after parsing for both single and multi uploads, is saved on the job as top-level `job["dq"]` (not inside `job["data"]`), survives EDA progress saves, and is traced via `dq.run` span + metadata
+3. `backend/app/core/dq_explain.py` + `backend/app/routers/dq.py` + `backend/app/main.py`: prompt builder that passes compact counts to the LLM and forbids recounting, `GET /dq/jobs/{job_id}` (cached, lazily computed for legacy jobs), `POST /dq/jobs/{job_id}/explain` (persists `dq_explanation`, handles 503/429/502 consistently with chat), plus `backend/tests/test_dq_engine.py`
+
+**How:**
+1. Every finding is a structured row (`issue`, `category`, `table`, `column`, `count`, `pct_of_rows`, `severity`, `details`, `samples`, `suggested_fix`) with modalities summarised in `summary`; rejected relationships (`confirmed=False`) are excluded from orphan checks and FK source columns are not flagged as duplicate keys
+2. Checks reuse key heuristics from `multi_table.py`; duplicate-key detection requires ≥95% populated and ≥95% unique values (so `promo_code` repeats are not keys); date checks count missing + unparseable values and classify formats (ISO, `YYYY/MM/DD`, `DD Mon YYYY`, `Mon DD, YYYY`, `YYYY-MM`); category checks compare raw vs trimmed/lowercased cardinality
+3. The LLM layer receives at most 70 compact findings (counts frozen) and returns JSON (`summary`, `table_notes`, `priority_fixes`, `caveats`) with a plain-text fallback; `GET /dq` serves the cached report and never calls the LLM; no frontend or existing EDA/cleaning behavior was changed
+
+**Verified:**
+- `backend/.venv/Scripts/python.exe -m unittest discover -s tests -v`: 20 tests OK (7 new DQ engine/API tests + 13 existing multi-table tests)
+- Synthetic self-eval verified exact counts for duplicates, duplicate keys, FK source repeat not flagged, invalid/mixed dates, missing/sentinels, quantity/price invalidity, percent range, labels, orphan references, rejected links, legacy lazy computation, and mocked LLM explanation persistence
+- Benchmark Harbor & Hearth (7 CSVs): DQ runs in ~2.6s; 40 findings; matches expected audit counts (`customers` email duplicates 826, signup invalid dates 45, country raw 15, channel raw 26, tier 6→3, age missing 1214, sentinel 999=96 and 0=44; `orders` exact duplicates 150, invalid dates 36≈35, orphan customer 529≈528, blank currency 5, blank shipping 19; `order_items` qty invalid 22, price invalid 15, unknown product 6, blank discount 10; `support_tickets` invalid created_at 6, missing resolution 417, csat 2709; `products` inactive 26); e2e upload with DQ 6.46s, job JSON 21.08 MB, `/dq` cached load 212 ms

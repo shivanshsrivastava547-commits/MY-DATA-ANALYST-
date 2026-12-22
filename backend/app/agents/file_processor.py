@@ -3,8 +3,9 @@ from app.core.job_manager_file import (
     update_job_status,
     save_job_data,
 )
-from app.core.multi_table import build_job_data
-from app.core.tracing import add_trace_metadata, add_trace_tags, traced
+from app.core.dq_engine import run_dq
+from app.core.multi_table import build_job_data, logical_table_name
+from app.core.tracing import add_trace_metadata, add_trace_tags, trace_stage, traced
 import pandas as pd
 import io
 from datetime import datetime
@@ -75,7 +76,13 @@ def _process_file(job_id: str, content: bytes, filename: str):
 
         update_job_status(job_id, "processing", progress=50)
 
-     
+        with trace_stage("dq.run"):
+            dq_report = run_dq({logical_table_name(filename): df})
+        add_trace_metadata(
+            dq_issues=len(dq_report["issues"]),
+            dq_high_severity=dq_report["summary"]["by_severity"].get("high", 0),
+        )
+
         save_job_data(
             job_id,
             {
@@ -87,6 +94,7 @@ def _process_file(job_id: str, content: bytes, filename: str):
                 "uploaded_at": datetime.utcnow().isoformat(),
                 "source": "file",
             },
+            dq=dq_report,
         )
 
         add_trace_metadata(rows=len(df), columns=len(df.columns))
@@ -121,9 +129,12 @@ def _process_files(job_id: str, files: list[tuple[str, bytes]]):
             update_job_status(job_id, "processing", progress=10 + int(70 * (index + 1) / total))
 
         payload = build_job_data(loaded)
+        frames = {name: df for name, (_, _, df) in zip(payload["tables"].keys(), loaded)}
+        with trace_stage("dq.run"):
+            dq_report = run_dq(frames, payload["relationships"])
         # save_job_data already marks the job completed at progress 100, so no
         # second read/write of the (potentially large) multi-table payload.
-        save_job_data(job_id, payload)
+        save_job_data(job_id, payload, dq=dq_report)
 
         add_trace_metadata(
             tables=list(payload["tables"].keys()),
@@ -131,6 +142,8 @@ def _process_files(job_id: str, files: list[tuple[str, bytes]]):
             rows=payload["rows"],
             columns=len(payload["columns"]),
             relationship_count=len(payload["relationships"]),
+            dq_issues=len(dq_report["issues"]),
+            dq_high_severity=dq_report["summary"]["by_severity"].get("high", 0),
         )
     except Exception as e:
         update_job_status(job_id, "failed", progress=0)
