@@ -1694,3 +1694,29 @@
 - `python -m pytest` from repo root: **115 passed + 18 subtests** in 188.19s (all existing unittest tests across storage/frontend/auth/pipeline/report/evals/etc plus 18 new canonical-rule tests), only 2 pre-existing Pydantic/SQLAlchemy deprecation warnings
 - `python -m pytest backend/tests/test_canonical_rules.py`: 18 passed in 20.5s, including benchmark answer-key parity (0 diffs) and validation gates 5/5
 - `python -m evals --tag nightly-gate --no-save --no-compare --min-score 0.95`: 576/587 (0.9813), exit 0; mocked low-score `main()` returns 1; frontend `npx tsc --noEmit` + `npm run build` succeed with the new pages
+
+---
+
+## Change 67 - Fix backend CI: dependency resolution conflict and POSIX sandbox memory cap
+
+**Why:**
+1. The ackend-pytest GitHub Actions job failed on every push during "Install backend dependencies" because 
+equirements.txt pinned langsmith==0.18.0 together with langchain==0.2.16, and langchain requires langsmith>=0.1.17,<0.2.0 (0.18.0 sorts above 0.2.0), making fresh dependency resolution impossible even though the local venv had been built incrementally
+2. After fixing resolution, CI reached pytest and hit one Linux-only failure in 	est_timeout_and_memory_caps: the sandbox applied POSIX RLIMIT_AS before importing pandas/numpy, so the 256 MB virtual address-space cap broke those imports and returned a generic exit-code error instead of the memory-limit message
+3. Both CI jobs needed to pass and the sandbox memory protection had to work the same on Windows and Linux without weakening or skipping the test
+
+**What:**
+1. ackend/requirements.txt: removed the unused langchain, langchain-community and langchain-anthropic pins (no backend or eval code imports LangChain; tracing uses langsmith directly), keeping langsmith==0.18.0 and all other pins unchanged
+2. ackend/app/core/sandbox_runner.py: on POSIX, _apply_memory_limit now adds the process's current virtual size (from /proc/self/statm) to the requested budget and is applied after trusted pandas/numpy/stdlib imports, just before untrusted code runs; Windows Job Object limits still apply before imports; the parent's fallback memory-error detection also recognizes "cannot allocate memory", "unable to allocate", "out of memory" and SIGKILL (
+eturncode == -9)
+3. WORK_LOG.md: documented the CI diagnosis and fix as Change 67
+
+**How:**
+1. Reproduced the resolver conflict locally with pip install --dry-run --ignore-installed -r backend/requirements.txt; removing the three unused LangChain lines made the dry-run resolve cleanly with langsmith==0.18.0
+2. Read the failed GitHub Actions job log through the GitHub API (no gh CLI installed): failure 1 was requirements resolution (exit during install), failure 2 was 	est_sandbox.py::test_timeout_and_memory_caps on Ubuntu expecting "memory limit of 256 MB" but receiving "Execution failed in the sandbox (exit code 1)"; fixed the limit placement and parent detection, then verified locally
+3. Pushed commits 6909d50 (requirements) and 5cfb830 (sandbox) and monitored the GitHub check runs until both ackend-pytest and rontend-build completed successfully
+
+**Verified:**
+- python -m pytest backend/tests/test_sandbox.py: 8 passed
+- pip install --dry-run --ignore-installed -r backend/requirements.txt: exit 0 (no resolution conflict)
+- GitHub Actions CI on 5cfb830: ackend-pytest success and rontend-build success (all checks green)
