@@ -176,7 +176,14 @@ def run_code(
             result["meta"] = meta
             return result
     error_text = stderr.decode("utf-8", errors="replace")
-    if "MemoryError" in error_text:
+    lowered = error_text.lower()
+    if (
+        "memoryerror" in lowered
+        or "cannot allocate memory" in lowered
+        or "unable to allocate" in lowered
+        or "out of memory" in lowered
+        or proc.returncode == -9
+    ):
         message = f"Execution exceeded the memory limit of {memory_mb} MB"
     else:
         message = f"Execution failed in the sandbox (exit code {proc.returncode})"
@@ -248,7 +255,20 @@ def _apply_memory_limit(memory_mb: int) -> None:
         import resource
 
         limit = memory_mb * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+        # RLIMIT_AS covers the whole virtual address space, including the
+        # libraries and BLAS arenas already mapped by pandas/numpy. Add the
+        # current virtual size so the limit applies to the untrusted code's
+        # allocations instead of blocking the interpreter's own imports.
+        try:
+            with open("/proc/self/statm", "r", encoding="ascii") as handle:
+                virtual_pages = int(handle.read().split()[0])
+            limit += virtual_pages * os.sysconf("SC_PAGE_SIZE")
+        except Exception:
+            pass
+        _soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+        if hard != resource.RLIM_INFINITY:
+            limit = min(limit, hard)
+        resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
 
 
 def _make_audit_hook():
@@ -382,7 +402,10 @@ def _format_result(result, pd, np, max_rows: int, max_text: int) -> dict:
 def _child_main() -> None:
     memory_mb = int(sys.argv[1])
     marker = sys.argv[2]
-    _apply_memory_limit(memory_mb)
+    if os.name == "nt":
+        # Windows Job Objects cap committed memory, so applying the limit
+        # before importing pandas/numpy is safe.
+        _apply_memory_limit(memory_mb)
 
     import builtins
     import importlib
@@ -443,6 +466,10 @@ def _child_main() -> None:
         "__builtins__": safe_builtins,
         "pd": pd, "np": np, "df": df, "tables": tables,
     }
+    if os.name != "nt":
+        # POSIX RLIMIT_AS is applied after trusted imports so pandas/numpy
+        # can map their libraries before the untrusted code budget starts.
+        _apply_memory_limit(memory_mb)
     result = None
     try:
         sys.addaudithook(_make_audit_hook())
